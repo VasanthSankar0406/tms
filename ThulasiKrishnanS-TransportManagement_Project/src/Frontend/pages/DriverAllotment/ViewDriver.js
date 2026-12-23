@@ -21,6 +21,7 @@ import {
 import "../../styles/ViewDriver.css";
 import { exportToExcel, exportDriverToPDF } from "../ReportGenerator";
 import AddEditDriverModal from "./AddEditDriverModal";
+import EditDriverModal from "./EditDriverModal";
 import { API_URL } from "../../config";
 
 const ViewDriver = ({ initialOpenAdd = false }) => {
@@ -45,6 +46,7 @@ const ViewDriver = ({ initialOpenAdd = false }) => {
 
   // Add / Edit Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [driverToEdit, setDriverToEdit] = useState(null);
 
   // Delete Confirmation Modal State
@@ -207,11 +209,18 @@ const ViewDriver = ({ initialOpenAdd = false }) => {
 
   const handleOpenEditModal = (driver) => {
     setDriverToEdit(driver);
-    setIsModalOpen(true);
+    setIsEditModalOpen(true);
   };
 
   const handleModalSuccess = (msg, type, title) => {
     setIsModalOpen(false);
+    setDriverToEdit(null);
+    showFlash(msg, type, title);
+    fetchDrivers();
+  };
+
+  const handleEditModalSuccess = (msg, type, title) => {
+    setIsEditModalOpen(false);
     setDriverToEdit(null);
     showFlash(msg, type, title);
     fetchDrivers();
@@ -832,7 +841,7 @@ const ViewDriver = ({ initialOpenAdd = false }) => {
       </div>
 
       {/* ====================================================================
-          5. ADD / EDIT DRIVER MODAL DIALOG
+          5. ADD DRIVER MODAL DIALOG
           ==================================================================== */}
       <AddEditDriverModal
         isOpen={isModalOpen}
@@ -841,8 +850,21 @@ const ViewDriver = ({ initialOpenAdd = false }) => {
           setDriverToEdit(null);
         }}
         onSuccess={handleModalSuccess}
-        driverToEdit={driverToEdit}
+        driverToEdit={null}
         vehicleIds={vehicleIds}
+      />
+
+      {/* ====================================================================
+          6. EDIT DRIVER MODAL DIALOG
+          ==================================================================== */}
+      <EditDriverModal
+        isOpen={isEditModalOpen}
+        onClose={() => {
+          setIsEditModalOpen(false);
+          setDriverToEdit(null);
+        }}
+        onSuccess={handleEditModalSuccess}
+        driver={driverToEdit}
       />
 
       {/* ====================================================================

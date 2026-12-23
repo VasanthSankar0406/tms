@@ -1,26 +1,10 @@
 @import './TabTheme.css';
 
-html,
-body {
-  width: 100%;
-  min-height: 100vh;
-  margin: 0;
-  padding: 0;
-  overflow-x: hidden;
-}
+/* Page shell (full-height sidebar + scrolling main area) lives in AppLayout.css */
 
 body {
-  display: block;
   background: #0a1727;
   color: #1e293b;
-}
-
-.home-layout {
-  position: relative;
-  min-height: 100vh;
-  display: flex;
-  flex-direction: column;
-  background: #f1f5f9;
 }
 
 /* ==========================================================================
@@ -158,25 +142,10 @@ body {
 }
 
 /* ==========================================================================
-   LAYOUT CONTAINER
-   ========================================================================== */
-.home-container {
-  display: flex;
-  position: relative;
-  width: 100%;
-  min-height: calc(100vh - 71px);
-  box-sizing: border-box;
-}
-
-/* ==========================================================================
    VS CODE STYLE SIDEBAR
    ========================================================================== */
 .vscode-sidebar {
   display: flex;
-  position: sticky;
-  top: 71px;
-  height: calc(100vh - 71px);
-  z-index: 40;
   flex-shrink: 0;
   box-sizing: border-box;
   user-select: none;
@@ -619,10 +588,6 @@ body {
 .content-area.live-tracking-mode {
   padding: 8px 16px 8px !important;
   gap: 0 !important;
-  height: calc(100vh - 71px) !important;
-  max-height: calc(100vh - 71px) !important;
-  min-height: 0 !important;
-  overflow: hidden !important;
   box-sizing: border-box !important;
 }
 
@@ -785,18 +750,8 @@ body {
     z-index: 35;
   }
 
-  .vscode-sidebar {
-    position: fixed;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    height: 100vh;
-    z-index: 50;
-  }
-
   .content-area {
     padding: 16px;
-    margin-left: 56px; /* Offset for activity bar */
   }
 
   .content-topbar,

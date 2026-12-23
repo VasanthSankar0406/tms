@@ -485,8 +485,26 @@ export const exportDriverQueriesToPDF = (driverQueries) => {
   doc.save(`Driver_Queries_Report.pdf`);
 };
 
-export const exportTravellersToPDF = (travellers, filename = "Travellers_Report") => {
+/**
+ * Traveller roster PDF.
+ * options.mode     "all" (default) | "year" | "staff" — controls the 5th column:
+ *                  all → "Branch / Year", year → "Branch", staff → "Dept / Staff Type"
+ * options.subtitle optional line under the title (e.g. the active filters)
+ */
+export const exportTravellersToPDF = (travellers, filename = "Travellers_Report", options = {}) => {
+  const { mode = "all", subtitle = "" } = options;
   const doc = new jsPDF("landscape");
+
+  const infoHeader =
+    mode === "staff" ? "Dept / Staff Type" : mode === "year" ? "Branch" : "Branch / Year";
+  const idHeader = mode === "staff" ? "Staff ID" : "Roll / Staff ID";
+  const infoValue = (t) => {
+    const branch = t.branch || t.department || "";
+    if (mode === "staff") return t.stafftype ? `${branch} (${t.stafftype})` : branch;
+    if (mode === "year") return branch;
+    const yearOrType = t.year || t.stafftype || "";
+    return yearOrType ? `${branch} (${yearOrType})` : branch;
+  };
 
   // Add header
   doc.setFontSize(18);
@@ -501,61 +519,52 @@ export const exportTravellersToPDF = (travellers, filename = "Travellers_Report"
   doc.setFont("helvetica", "bold");
   doc.text("Passenger Allocation & Traveller Roster Report", 148, 32, { align: "center" });
 
+  if (subtitle) {
+    doc.setFontSize(10);
+    doc.setFont("helvetica", "normal");
+    doc.text(subtitle, 148, 39, { align: "center" });
+  }
+
   let yPosition = 45;
 
-  // Table Headers
-  doc.setFontSize(9);
-  doc.setFont("helvetica", "bold");
-  doc.setFillColor(37, 99, 235);
-  doc.setTextColor(255, 255, 255);
-  doc.rect(14, yPosition, 268, 8, "F");
+  const drawTableHeader = () => {
+    doc.setFontSize(9);
+    doc.setFont("helvetica", "bold");
+    doc.setFillColor(37, 99, 235);
+    doc.setTextColor(255, 255, 255);
+    doc.rect(14, yPosition, 268, 8, "F");
 
-  doc.text("#", 16, yPosition + 6);
-  doc.text("Name", 28, yPosition + 6);
-  doc.text("Roll / Staff ID", 85, yPosition + 6);
-  doc.text("Role", 125, yPosition + 6);
-  doc.text("Branch / Year", 150, yPosition + 6);
-  doc.text("City", 195, yPosition + 6);
-  doc.text("Boarding Stop", 225, yPosition + 6);
-  doc.text("Route", 262, yPosition + 6);
+    doc.text("#", 16, yPosition + 6);
+    doc.text("Name", 28, yPosition + 6);
+    doc.text(idHeader, 85, yPosition + 6);
+    doc.text("Role", 125, yPosition + 6);
+    doc.text(infoHeader, 150, yPosition + 6);
+    doc.text("City", 195, yPosition + 6);
+    doc.text("Boarding Stop", 225, yPosition + 6);
+    doc.text("Route", 262, yPosition + 6);
 
-  yPosition += 12;
-  doc.setTextColor(0, 0, 0);
-  doc.setFont("helvetica", "normal");
+    yPosition += 12;
+    doc.setTextColor(0, 0, 0);
+    doc.setFont("helvetica", "normal");
+  };
+
+  drawTableHeader();
 
   travellers.forEach((t, idx) => {
     if (yPosition > 190) {
       doc.addPage("landscape");
       yPosition = 20;
-
-      // Re-draw headers
-      doc.setFont("helvetica", "bold");
-      doc.setFillColor(37, 99, 235);
-      doc.setTextColor(255, 255, 255);
-      doc.rect(14, yPosition, 268, 8, "F");
-
-      doc.text("#", 16, yPosition + 6);
-      doc.text("Name", 28, yPosition + 6);
-      doc.text("Roll / Staff ID", 85, yPosition + 6);
-      doc.text("Role", 125, yPosition + 6);
-      doc.text("Branch / Year", 150, yPosition + 6);
-      doc.text("City", 195, yPosition + 6);
-      doc.text("Boarding Stop", 225, yPosition + 6);
-      doc.text("Route", 262, yPosition + 6);
-
-      yPosition += 12;
-      doc.setTextColor(0, 0, 0);
-      doc.setFont("helvetica", "normal");
+      drawTableHeader();
     }
 
     doc.text(String(idx + 1), 16, yPosition);
     doc.text(String(t.name || "").substring(0, 25), 28, yPosition);
     doc.text(String(t.rollno || ""), 85, yPosition);
     doc.text(String(t.role || "Student"), 125, yPosition);
-    doc.text(`${t.branch || ""} (${t.year || ""})`, 150, yPosition);
-    doc.text(String(t.city || t.place || ""), 195, yPosition);
-    doc.text(String(t.stage_name || t.point || "Campus Gate").substring(0, 18), 225, yPosition);
-    doc.text(String(t.routeid || "R001"), 262, yPosition);
+    doc.text(String(infoValue(t)).substring(0, 24), 150, yPosition);
+    doc.text(String(t.city || t.place || "-"), 195, yPosition);
+    doc.text(String(t.stage_name || t.stage || t.point || "-").substring(0, 18), 225, yPosition);
+    doc.text(String(t.routeid || "-"), 262, yPosition);
 
     yPosition += 7;
   });
@@ -567,6 +576,191 @@ export const exportTravellersToPDF = (travellers, filename = "Travellers_Report"
     doc.setFontSize(8);
     doc.setFont("helvetica", "italic");
     doc.text(`Generated on: ${new Date().toLocaleString()} | Total Records: ${travellers.length}`, 14, doc.internal.pageSize.height - 10);
+    doc.text(`Page ${i} of ${pageCount}`, doc.internal.pageSize.width - 25, doc.internal.pageSize.height - 10);
+  }
+
+  doc.save(`${filename}.pdf`);
+};
+
+/**
+ * Internship & Placement students PDF (landscape).
+ * entries: decorated entries as shown in the table (status, days, routeid, busno …)
+ */
+export const exportInternshipsToPDF = (entries, filename = "Internship_Placement_Report", subtitle = "") => {
+  const doc = new jsPDF("landscape");
+  const fmt = (d) => {
+    if (!d) return "-";
+    const [y, m, day] = String(d).split("-");
+    return `${day}/${m}/${y}`;
+  };
+
+  doc.setFontSize(18);
+  doc.setFont("helvetica", "bold");
+  doc.text("National Engineering College - Transport Management", 148, 15, { align: "center" });
+
+  doc.setFontSize(10);
+  doc.setFont("helvetica", "normal");
+  doc.text("K.R. Nagar, Kovilpatti - 628503 | Phone: 04632 - 222502 | Email: transport@nec.edu.in", 148, 22, { align: "center" });
+
+  doc.setFontSize(14);
+  doc.setFont("helvetica", "bold");
+  doc.text("Internship & Placement Students Report", 148, 32, { align: "center" });
+
+  if (subtitle) {
+    doc.setFontSize(10);
+    doc.setFont("helvetica", "normal");
+    doc.text(String(subtitle).substring(0, 160), 148, 39, { align: "center" });
+  }
+
+  let y = 45;
+  const columns = [
+    ["#", 16],
+    ["Name", 24],
+    ["Roll No", 66],
+    ["Dept / Year", 92],
+    ["Type", 124],
+    ["Company", 154],
+    ["From - To", 196],
+    ["Days", 230],
+    ["Route / Bus", 242],
+    ["Seat", 266],
+  ];
+
+  const drawHeader = () => {
+    doc.setFontSize(9);
+    doc.setFont("helvetica", "bold");
+    doc.setFillColor(15, 39, 68);
+    doc.setTextColor(255, 255, 255);
+    doc.rect(14, y, 270, 8, "F");
+    columns.forEach(([label, x]) => doc.text(label, x, y + 5.5));
+    y += 12;
+    doc.setTextColor(0, 0, 0);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.5);
+  };
+
+  drawHeader();
+
+  entries.forEach((e, idx) => {
+    if (y > 190) {
+      doc.addPage("landscape");
+      y = 20;
+      drawHeader();
+    }
+    const routeBus = e.routeid ? `R${e.routeid}${e.busno ? ` / B${e.busno}` : ""}` : "-";
+    const values = [
+      String(idx + 1),
+      String(e.name || "").substring(0, 22),
+      String(e.rollno || ""),
+      `${e.branch || "-"} ${e.year ? `(${e.year})` : ""}`.substring(0, 18),
+      String(e.type || "").substring(0, 16),
+      String(e.company || "").substring(0, 22),
+      `${fmt(e.from_date)} - ${fmt(e.to_date)}`,
+      String(e.days ?? ""),
+      routeBus,
+      `${e.seat_action === "pause" ? "Paused" : "Kept"} | ${e.status || ""}`,
+    ];
+    values.forEach((value, i) => doc.text(value, columns[i][1], y));
+    y += 7;
+  });
+
+  const pageCount = doc.internal.getNumberOfPages();
+  for (let i = 1; i <= pageCount; i++) {
+    doc.setPage(i);
+    doc.setFontSize(8);
+    doc.setFont("helvetica", "italic");
+    doc.text(`Generated on: ${new Date().toLocaleString()} | Total Records: ${entries.length}`, 14, doc.internal.pageSize.height - 10);
+    doc.text(`Page ${i} of ${pageCount}`, doc.internal.pageSize.width - 25, doc.internal.pageSize.height - 10);
+  }
+
+  doc.save(`${filename}.pdf`);
+};
+
+/**
+ * Emergency Logs PDF (landscape) — rows are decorated alerts with action_taken and response_label.
+ */
+export const exportEmergencyLogsToPDF = (alerts, filename = "Emergency_Logs", subtitle = "") => {
+  const doc = new jsPDF("landscape");
+  const fmt = (v) =>
+    v
+      ? new Date(v).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })
+      : "-";
+
+  doc.setFontSize(18);
+  doc.setFont("helvetica", "bold");
+  doc.text("National Engineering College - Transport Management", 148, 15, { align: "center" });
+
+  doc.setFontSize(10);
+  doc.setFont("helvetica", "normal");
+  doc.text("K.R. Nagar, Kovilpatti - 628503 | Phone: 04632 - 222502 | Email: transport@nec.edu.in", 148, 22, { align: "center" });
+
+  doc.setFontSize(14);
+  doc.setFont("helvetica", "bold");
+  doc.text("Emergency Route Change Logs", 148, 32, { align: "center" });
+
+  if (subtitle) {
+    doc.setFontSize(10);
+    doc.setFont("helvetica", "normal");
+    doc.text(String(subtitle).substring(0, 160), 148, 39, { align: "center" });
+  }
+
+  const columns = [
+    ["Time", 16],
+    ["Bus", 44],
+    ["Route", 58],
+    ["Driver", 78],
+    ["Reason", 112],
+    ["Action Taken", 146],
+    ["Delay", 190],
+    ["Approved By", 206],
+    ["Response", 244],
+    ["Status", 264]
+  ];
+  let y = 45;
+
+  const drawHeader = () => {
+    doc.setFontSize(9);
+    doc.setFont("helvetica", "bold");
+    doc.setFillColor(153, 27, 27);
+    doc.setTextColor(255, 255, 255);
+    doc.rect(14, y, 270, 8, "F");
+    columns.forEach(([label, x]) => doc.text(label, x, y + 5.5));
+    y += 12;
+    doc.setTextColor(0, 0, 0);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.5);
+  };
+
+  drawHeader();
+
+  alerts.forEach((a) => {
+    if (y > 190) {
+      doc.addPage("landscape");
+      y = 20;
+      drawHeader();
+    }
+    const values = [
+      fmt(a.created_at),
+      `#${a.bus_id}`,
+      String(a.route_id || "-").substring(0, 10),
+      String(a.driver_name || a.driver_id || "-").substring(0, 18),
+      String(a.reason || "").substring(0, 18),
+      String(a.action_taken || a.action_label || "").substring(0, 24),
+      String(a.delay_label || "-"),
+      String(a.approved_by || "-").substring(0, 20),
+      String(a.response_label || "-"),
+      String(a.status === "Sent" ? "Active" : a.status || "")
+    ];
+    values.forEach((value, i) => doc.text(value, columns[i][1], y));
+    y += 7;
+  });
+
+  const pageCount = doc.internal.getNumberOfPages();
+  for (let i = 1; i <= pageCount; i++) {
+    doc.setPage(i);
+    doc.setFontSize(8);
+    doc.setFont("helvetica", "italic");
+    doc.text(`Generated on: ${new Date().toLocaleString()} | Total Alerts: ${alerts.length}`, 14, doc.internal.pageSize.height - 10);
     doc.text(`Page ${i} of ${pageCount}`, doc.internal.pageSize.width - 25, doc.internal.pageSize.height - 10);
   }
 

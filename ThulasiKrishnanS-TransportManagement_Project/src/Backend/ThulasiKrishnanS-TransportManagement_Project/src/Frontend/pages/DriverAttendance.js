@@ -2,8 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { FaCalendarAlt, FaUsers, FaArrowLeft } from 'react-icons/fa';
-import DriverPageHeader from '../components/DriverPageHeader';
-import { API_URL } from '../../Frontend/config';
+import { API_URL } from '../config';
 import '../styles/DriverAttendance.css';
 
 const DriverAttendance = () => {
@@ -23,7 +22,6 @@ const DriverAttendance = () => {
     if (vid) setVehicleId(vid);
     if (scode) setStaffcode(scode);
 
-    // Fetch route ID for the vehicle
     if (vid) {
       fetchRouteId(vid);
     }
@@ -62,7 +60,7 @@ const DriverAttendance = () => {
         vehicleid: vehicleId,
         routeid: routeId,
         attendance_date: selectedDate,
-        student_count: parseInt(studentCount),
+        student_count: parseInt(studentCount, 10),
         marked_by: staffcode
       });
 
@@ -80,66 +78,97 @@ const DriverAttendance = () => {
     }
   };
 
+  const handleBack = () => {
+    if (window.history.length > 1) {
+      navigate(-1);
+    } else {
+      navigate('/driver-dashboard');
+    }
+  };
+
   return (
     <div className="attendance-container">
-      <button className="back-btn" onClick={() => navigate(-1)}>
-        <FaArrowLeft />
-      </button>
-      <DriverPageHeader />
-      <div className="attendance-shell">
-        <div className="attendance-page-header">
-          <p className="attendance-eyebrow">Driver Workspace</p>
-          <h1>Student Attendance Count</h1>
-          <p>Record the number of students travelling on the assigned route for the selected date.</p>
-        </div>
-
-      <div className="attendance-card">
-        <form onSubmit={handleSubmit} className="attendance-form">
-          <div className="form-group">
-            <label htmlFor="date"><FaCalendarAlt /> Date:</label>
-            <input
-              type="date"
-              id="date"
-              value={selectedDate}
-              onChange={(e) => setSelectedDate(e.target.value)}
-              required
-            />
-          </div>
-
-          <div className="form-group">
-            <label htmlFor="count"><FaUsers /> Number of Students:</label>
-            <input
-              type="number"
-              id="count"
-              value={studentCount}
-              onChange={(e) => setStudentCount(e.target.value)}
-              min="0"
-              placeholder="Enter student count"
-              required
-            />
-          </div>
-
+      <div className="driver-dashboard-content-topbar">
+        <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
           <button
-            type="submit"
-            className="submit-btn"
-            disabled={loading}
+            className="back-btn"
+            onClick={handleBack}
+            title="Back to Dashboard"
+            aria-label="Back to Dashboard"
           >
-            {loading ? 'Submitting...' : 'Submit Count'}
+            <FaArrowLeft />
           </button>
-        </form>
-
-        {message && (
-          <div className={`message ${message.includes('successfully') ? 'success' : 'error'}`}>
-            {message}
+          <div>
+            <p className="driver-dashboard-content-eyebrow">Driver Workspace</p>
+            <h2>Student Attendance Count</h2>
           </div>
-        )}
-
-        <div className="info-section">
-          <p><strong>Vehicle ID:</strong> <span>{vehicleId}</span></p>
-          <p><strong>Route ID:</strong> <span>{routeId}</span></p>
-          <p><strong>Staff Code:</strong> <span>{staffcode}</span></p>
         </div>
       </div>
+
+      <div className="attendance-shell">
+        <div className="attendance-page-header">
+          <p className="attendance-eyebrow">Trip Log</p>
+          <h2 style={{ margin: '0 0 8px', fontSize: '1.4rem', color: '#10243a' }}>
+            Record Passenger Count
+          </h2>
+          <p>
+            Record the number of students travelling on the assigned route for the selected date.
+          </p>
+        </div>
+
+        <div className="attendance-card">
+          <form onSubmit={handleSubmit} className="attendance-form">
+            <div className="form-group">
+              <label htmlFor="date">
+                <FaCalendarAlt /> Date:
+              </label>
+              <input
+                type="date"
+                id="date"
+                value={selectedDate}
+                onChange={(e) => setSelectedDate(e.target.value)}
+                required
+              />
+            </div>
+
+            <div className="form-group">
+              <label htmlFor="count">
+                <FaUsers /> Number of Students:
+              </label>
+              <input
+                type="number"
+                id="count"
+                value={studentCount}
+                onChange={(e) => setStudentCount(e.target.value)}
+                min="0"
+                placeholder="Enter student count"
+                required
+              />
+            </div>
+
+            <button type="submit" className="submit-btn" disabled={loading}>
+              {loading ? 'Submitting...' : 'Submit Count'}
+            </button>
+          </form>
+
+          {message && (
+            <div className={`message ${message.includes('successfully') ? 'success' : 'error'}`}>
+              {message}
+            </div>
+          )}
+
+          <div className="info-section">
+            <p>
+              <strong>Vehicle ID:</strong> <span>{vehicleId}</span>
+            </p>
+            <p>
+              <strong>Route ID:</strong> <span>{routeId}</span>
+            </p>
+            <p>
+              <strong>Staff Code:</strong> <span>{staffcode}</span>
+            </p>
+          </div>
+        </div>
       </div>
     </div>
   );

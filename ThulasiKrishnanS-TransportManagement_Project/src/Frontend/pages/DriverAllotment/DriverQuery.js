@@ -6,7 +6,6 @@ import {
   FileText,
   Calendar,
   Clock,
-  Bus,
   User,
   CheckCircle2,
   AlertCircle,
@@ -18,11 +17,11 @@ import {
   ArrowLeft,
   MessageSquare,
   Send,
-  HelpCircle
+  HelpCircle,
+  AlertTriangle
 } from "lucide-react";
 import { exportDriverQueriesToPDF } from "../ReportGenerator";
 import { API_URL } from "../../config";
-import DriverPageHeader from "../../components/DriverPageHeader";
 import "../../styles/DriverQuery.css";
 
 const DriverQuery = () => {
@@ -35,10 +34,8 @@ const DriverQuery = () => {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState(null);
 
-  // Queries Data
+  // Queries Data (General Query)
   const [queries, setQueries] = useState([]);
-
-  // Driver Submission States
   const [driverQueries, setDriverQueries] = useState([]);
   const [queryText, setQueryText] = useState("");
   const [submitLoading, setSubmitLoading] = useState(false);
@@ -74,47 +71,13 @@ const DriverQuery = () => {
     });
     flashTimerRef.current = setTimeout(() => {
       setFlashCard(null);
-    }, 3000);
+    }, 4000);
   };
 
   useEffect(() => {
     return () => {
       if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
     };
-  }, []);
-
-  // Initialize
-  useEffect(() => {
-    const initialize = async () => {
-      try {
-        const vehicleId = localStorage.getItem("vehicleId");
-        const isDriverUser = Boolean(vehicleId);
-        setIsDriver(isDriverUser);
-
-        if (!isDriverUser) {
-          // Admin View: Fetch all driver queries
-          await fetchAllQueries();
-        } else {
-          // Driver View: Fetch queries submitted by this driver
-          const driverResponse = await axios.get(`${API_URL}/api/driver/${vehicleId}`);
-          const staffcode = driverResponse.data?.staffcode;
-          setDriverStaffCode(staffcode);
-
-          if (staffcode) {
-            const queryResponse = await axios.get(`${API_URL}/getDriverQueriesByStaffcode/${staffcode}`);
-            setDriverQueries(Array.isArray(queryResponse.data) ? queryResponse.data : []);
-          }
-        }
-      } catch (err) {
-        console.error("Initialization error:", err);
-        setError("Failed to initialize driver queries. Please try again.");
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    initialize();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Fetch all queries (Admin)
@@ -131,7 +94,42 @@ const DriverQuery = () => {
     }
   };
 
-  // Driver Submission Handler
+  // Initialize
+  useEffect(() => {
+    const initialize = async () => {
+      try {
+        const vehicleId = localStorage.getItem("vehicleId");
+        const isDriverUser = Boolean(vehicleId);
+        setIsDriver(isDriverUser);
+
+        if (!isDriverUser) {
+          // Admin View: Fetch all driver queries
+          await fetchAllQueries();
+        } else {
+          // Driver View: Fetch queries submitted by this driver
+          const driverResponse = await axios.get(`${API_URL}/api/driver/${vehicleId}`);
+          const staffcode = driverResponse.data?.staffcode || localStorage.getItem("staffcode");
+          setDriverStaffCode(staffcode);
+
+          // Fetch General Queries
+          if (staffcode) {
+            const queryResponse = await axios.get(`${API_URL}/getDriverQueriesByStaffcode/${staffcode}`);
+            setDriverQueries(Array.isArray(queryResponse.data) ? queryResponse.data : []);
+          }
+        }
+      } catch (err) {
+        console.error("Initialization error:", err);
+        setError("Failed to initialize driver assistance. Please try again.");
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    initialize();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Driver Submission Handler for General Query
   const handleDriverSubmit = async (e) => {
     e.preventDefault();
     if (!queryText.trim()) {
@@ -174,7 +172,7 @@ const DriverQuery = () => {
     }
   };
 
-  // Resolve Handler (Admin)
+  // Resolve Handler (Admin General Queries)
   const handleConfirmResolve = async () => {
     if (!queryToResolve) return;
 
@@ -185,14 +183,17 @@ const DriverQuery = () => {
       });
 
       if (response.data.success) {
-        showFlash(`Query from ${queryToResolve.staffname || queryToResolve.staffcode} marked as resolved.`, "success", "Query Resolved");
-        // Update local list
+        showFlash(
+          `Query from ${queryToResolve.staffname || queryToResolve.staffcode} marked as resolved.`,
+          "success",
+          "Query Resolved"
+        );
         setQueries((prev) =>
           prev.map((q) => (q.id === queryToResolve.id ? { ...q, status: "resolved" } : q))
         );
         setQueryToResolve(null);
       } else {
-        showFlash("Failed to update query status.", "danger");
+        showFlash(response.data.message || "Failed to update query status.", "danger");
       }
     } catch (err) {
       console.error("Error resolving query:", err);
@@ -202,7 +203,7 @@ const DriverQuery = () => {
     }
   };
 
-  // Filter options
+  // Filter options for Admin
   const uniqueStaffCodes = useMemo(() => {
     return Array.from(new Set(queries.map((q) => q.staffcode).filter(Boolean))).sort();
   }, [queries]);
@@ -211,12 +212,13 @@ const DriverQuery = () => {
     return Array.from(new Set(queries.map((q) => q.staffname).filter(Boolean))).sort();
   }, [queries]);
 
-  // Filter queries
+  // Filter queries (Admin)
   const filteredQueries = useMemo(() => {
     return queries.filter((q) => {
       const matchCode = staffCodeFilter === "" || q.staffcode === staffCodeFilter;
       const matchName = staffNameFilter === "" || q.staffname === staffNameFilter;
-      const matchStatus = statusFilter === "" || (q.status || "pending").toLowerCase() === statusFilter.toLowerCase();
+      const matchStatus =
+        statusFilter === "" || (q.status || "pending").toLowerCase() === statusFilter.toLowerCase();
       return matchCode && matchName && matchStatus;
     });
   }, [queries, staffCodeFilter, staffNameFilter, statusFilter]);
@@ -242,7 +244,7 @@ const DriverQuery = () => {
     setCurrentPage(1);
   };
 
-  // Stats calculation
+  // Stats calculation (Admin)
   const stats = useMemo(() => {
     const total = queries.length;
     const pending = queries.filter((q) => (q.status || "pending").toLowerCase() === "pending").length;
@@ -255,7 +257,7 @@ const DriverQuery = () => {
     return (
       <div className="driver-unified-loading">
         <Loader2 className="spinner" size={32} />
-        <span>Loading Driver Queries...</span>
+        <span>Loading Driver Assistance & Queries...</span>
       </div>
     );
   }
@@ -280,7 +282,7 @@ const DriverQuery = () => {
 
   return (
     <div className="unified-driver-page">
-      {/* 3-Second Flash Notification */}
+      {/* Flash Notification */}
       {flashCard && (
         <div className={`driver-flash-card ${flashCard.type}`} role="alert">
           <div className="flash-card-indicator" />
@@ -301,147 +303,194 @@ const DriverQuery = () => {
         </div>
       )}
 
-      {/* Driver View (Submit Query & History) */}
+      {/* Driver View */}
       {isDriver ? (
         <div className="driver-portal-submission-wrap">
-          <DriverPageHeader />
-
-          <div className="driver-portal-nav-bar">
-            <button
-              type="button"
-              className="driver-btn-secondary"
-              onClick={() => navigate(-1)}
-              style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}
-            >
-              <ArrowLeft size={16} />
-              <span>Back</span>
-            </button>
-            <div className="driver-portal-tabs">
+          {/* Topbar */}
+          <div className="driver-dashboard-content-topbar" style={{ width: "100%", marginBottom: "16px" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
               <button
                 type="button"
-                className={`driver-tab-btn ${driverTab === "submit" ? "active" : ""}`}
-                onClick={() => setDriverTab("submit")}
+                className="back-btn"
+                onClick={() => (window.history.length > 1 ? navigate(-1) : navigate("/driver-dashboard"))}
+                title="Back to Dashboard"
+                aria-label="Back to Dashboard"
               >
-                <Send size={15} />
-                <span>Submit Query</span>
+                <ArrowLeft size={16} />
               </button>
-              <button
-                type="button"
-                className={`driver-tab-btn ${driverTab === "history" ? "active" : ""}`}
-                onClick={() => setDriverTab("history")}
-              >
-                <MessageSquare size={15} />
-                <span>My Queries ({driverQueries.length})</span>
-              </button>
+              <div>
+                <p className="driver-dashboard-content-eyebrow">Driver Assistance Center</p>
+                <h2>Driver Assistance & Queries</h2>
+              </div>
             </div>
           </div>
 
-          {driverTab === "submit" ? (
-            <div className="driver-portal-form-card">
-              <div className="portal-form-header">
-                <h2>Driver Assistance & Query</h2>
-                <p>Have an inquiry, vehicle issue, route question, or assistance request? Submit your query to transport dispatch below.</p>
+          {/* Option Selector: 1. General Query vs 2. Emergency Route Change */}
+          <div className="driver-assistance-type-selector">
+            <button
+              type="button"
+              className="assistance-type-card active"
+            >
+              <div className="type-icon general-icon">
+                <MessageSquare size={22} />
               </div>
-
-              <form onSubmit={handleDriverSubmit} className="driver-query-portal-form">
-                <div className="driver-form-group">
-                  <label htmlFor="portalQueryText">
-                    Your Query / Message <span className="req-star">*</span>
-                  </label>
-                  <textarea
-                    id="portalQueryText"
-                    rows="5"
-                    className="driver-form-control driver-textarea"
-                    placeholder="Enter detailed description of your query, issue, or question..."
-                    value={queryText}
-                    onChange={(e) => setQueryText(e.target.value)}
-                    required
-                  />
-                  <span className="driver-field-hint">
-                    {queryText.length} characters entered. Keep your message clear and specific.
-                  </span>
-                </div>
-
-                <div className="portal-form-actions">
-                  <button
-                    type="submit"
-                    className="driver-btn-primary driver-btn-submit"
-                    disabled={submitLoading || !queryText.trim()}
-                  >
-                    {submitLoading ? (
-                      <>
-                        <Loader2 size={16} className="spinner" />
-                        <span>Submitting...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Send size={16} />
-                        <span>Submit Query</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </form>
-            </div>
-          ) : (
-            <div className="driver-portal-history-card">
-              <div className="portal-form-header">
-                <h2>Your Query History</h2>
-                <p>Track the real-time status of your queries submitted to management.</p>
+              <div className="type-meta">
+                <h3 className="type-title">General Query</h3>
+                <p className="type-desc">Inquiries, maintenance feedback, general requests</p>
               </div>
+            </button>
 
-              {driverQueries.length === 0 ? (
-                <div className="driver-empty-state">
-                  <HelpCircle size={40} className="empty-icon" />
-                  <h4>No Queries Submitted</h4>
-                  <p>You have not submitted any queries yet.</p>
+            <button
+              type="button"
+              className="assistance-type-card emergency-card"
+              onClick={() => navigate("/driver-emergency")}
+              title="Opens the Report Emergency page"
+            >
+              <div className="type-icon emergency-icon">
+                <AlertTriangle size={22} />
+              </div>
+              <div className="type-meta">
+                <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                  <h3 className="type-title">Emergency Route Change</h3>
+                  <span className="emergency-urgent-badge">High Priority</span>
+                </div>
+                <p className="type-desc">Road blocks, accidents, floods, immediate route detours</p>
+              </div>
+            </button>
+          </div>
+
+          {/* ===================================================================
+              SECTION 1: GENERAL QUERY (Existing Functionality Preserved)
+              =================================================================== */}
+          <>
+              <div className="driver-portal-nav-bar">
+                <div className="driver-portal-tabs" style={{ marginLeft: "auto" }}>
                   <button
                     type="button"
-                    className="driver-btn-primary"
+                    className={`driver-tab-btn ${driverTab === "submit" ? "active" : ""}`}
                     onClick={() => setDriverTab("submit")}
-                    style={{ marginTop: "12px" }}
                   >
-                    Submit a Query
+                    <Send size={15} />
+                    <span>Submit Query</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`driver-tab-btn ${driverTab === "history" ? "active" : ""}`}
+                    onClick={() => setDriverTab("history")}
+                  >
+                    <MessageSquare size={15} />
+                    <span>My Queries ({driverQueries.length})</span>
                   </button>
                 </div>
+              </div>
+
+              {driverTab === "submit" ? (
+                <div className="driver-portal-form-card">
+                  <div className="portal-form-header">
+                    <h2>Submit General Query</h2>
+                    <p>Have an inquiry, vehicle issue, route question, or assistance request? Submit your query to transport dispatch below.</p>
+                  </div>
+
+                  <form onSubmit={handleDriverSubmit} className="driver-query-portal-form">
+                    <div className="driver-form-group">
+                      <label htmlFor="portalQueryText">
+                        Your Query / Message <span className="req-star">*</span>
+                      </label>
+                      <textarea
+                        id="portalQueryText"
+                        rows="5"
+                        className="driver-form-control driver-textarea"
+                        placeholder="Enter detailed description of your query, issue, or question..."
+                        value={queryText}
+                        onChange={(e) => setQueryText(e.target.value)}
+                        required
+                      />
+                      <span className="driver-field-hint">
+                        {queryText.length} characters entered. Keep your message clear and specific.
+                      </span>
+                    </div>
+
+                    <div className="portal-form-actions">
+                      <button
+                        type="submit"
+                        className="driver-btn-primary driver-btn-submit"
+                        disabled={submitLoading || !queryText.trim()}
+                      >
+                        {submitLoading ? (
+                          <>
+                            <Loader2 size={16} className="spinner" />
+                            <span>Submitting...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Send size={16} />
+                            <span>Submit Query</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </form>
+                </div>
               ) : (
-                <div className="driver-queries-history-list">
-                  {driverQueries.map((item) => {
-                    const isPending = (item.status || "pending").toLowerCase() === "pending";
-                    return (
-                      <div key={item.id} className="driver-history-query-card">
-                        <div className="history-query-top">
-                          <span className={`status-pill ${isPending ? "status-pending" : "status-approved"}`}>
-                            {isPending ? (
-                              <>
-                                <Clock size={12} />
-                                <span>Pending</span>
-                              </>
-                            ) : (
-                              <>
-                                <Check size={12} />
-                                <span>Resolved</span>
-                              </>
-                            )}
-                          </span>
-                          <span className="history-query-date">
-                            <Calendar size={13} />
-                            {item.submitted_at ? new Date(item.submitted_at).toLocaleString() : "Recently"}
-                          </span>
-                        </div>
-                        <div className="history-query-body">
-                          <p className="history-query-text">{item.query_text}</p>
-                        </div>
-                      </div>
-                    );
-                  })}
+                <div className="driver-portal-history-card">
+                  <div className="portal-form-header">
+                    <h2>Your Query History</h2>
+                    <p>Track the real-time status of your queries submitted to management.</p>
+                  </div>
+
+                  {driverQueries.length === 0 ? (
+                    <div className="driver-empty-state">
+                      <HelpCircle size={40} className="empty-icon" />
+                      <h4>No Queries Submitted</h4>
+                      <p>You have not submitted any queries yet.</p>
+                      <button
+                        type="button"
+                        className="driver-btn-primary"
+                        onClick={() => setDriverTab("submit")}
+                        style={{ marginTop: "12px" }}
+                      >
+                        Submit a Query
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="driver-queries-history-list">
+                      {driverQueries.map((item) => {
+                        const isPending = (item.status || "pending").toLowerCase() === "pending";
+                        return (
+                          <div key={item.id} className="driver-history-query-card">
+                            <div className="history-query-top">
+                              <span className={`status-pill ${isPending ? "status-pending" : "status-approved"}`}>
+                                {isPending ? (
+                                  <>
+                                    <Clock size={12} />
+                                    <span>Pending</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Check size={12} />
+                                    <span>Resolved</span>
+                                  </>
+                                )}
+                              </span>
+                              <span className="history-query-date">
+                                <Calendar size={13} />
+                                {item.submitted_at ? new Date(item.submitted_at).toLocaleString() : "Recently"}
+                              </span>
+                            </div>
+                            <div className="history-query-body">
+                              <p className="history-query-text">{item.query_text}</p>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
-            </div>
-          )}
+            </>
         </div>
       ) : (
-        /* Admin View */
+        /* Admin View (Preserved Existing Driver Query List) */
         <div className="unified-master-container">
           {/* Header Card */}
           <div className="master-header-card">
@@ -465,7 +514,7 @@ const DriverQuery = () => {
                 )}
               </div>
               <p className="master-subtitle">
-                Review, track, and resolve queries and assistance requests submitted by drivers.
+                Review, track, and resolve general inquiries and feedback submitted by drivers.
               </p>
             </div>
 
@@ -534,43 +583,44 @@ const DriverQuery = () => {
                 </select>
               </div>
 
-              <div className="driver-filter-group filter-actions-group" style={{ display: 'flex', gap: '8px', alignItems: 'flex-end' }}>
+              <div className="driver-filter-group">
+                <label htmlFor="filterStatus" className="driver-filter-label">
+                  Status
+                </label>
+                <select
+                  id="filterStatus"
+                  className="driver-filter-select"
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                >
+                  <option value="">All</option>
+                  <option value="pending">Pending</option>
+                  <option value="resolved">Resolved</option>
+                </select>
+              </div>
+
+              <div className="driver-filter-group filter-actions-group" style={{ display: "flex", gap: "8px", alignItems: "flex-end" }}>
                 <button
                   type="button"
                   className="driver-btn-secondary"
-                  onClick={() => exportDriverQueriesToPDF(filteredQueries)}
-                  title="Generate PDF Report"
+                  onClick={handleClearFilters}
+                  disabled={!isFiltersActive}
+                  title="Clear all filters"
                 >
-                  <FileText size={15} />
-                  <span>Generate PDF Report</span>
+                  <RotateCcw size={14} />
+                  <span>Reset</span>
                 </button>
-
-                {isFiltersActive && (
-                  <button
-                    type="button"
-                    className="driver-btn-clear"
-                    onClick={handleClearFilters}
-                    title="Clear Filters"
-                  >
-                    <X size={14} />
-                    <span>Clear Filters</span>
-                  </button>
-                )}
               </div>
             </div>
           </div>
 
-          {/* Queries Grid */}
-          <div className="master-content-panel">
-            {filteredQueries.length === 0 ? (
-              <div className="driver-empty-state">
-                <MessageSquare size={44} className="empty-icon" />
-                <h4>No Driver Queries Found</h4>
-                <p>
-                  {isFiltersActive
-                    ? "No queries match the selected filters. Try clearing your filters."
-                    : "No driver queries found."}
-                </p>
+          {/* Queries List */}
+          <div className="driver-queries-grid">
+            {paginatedQueries.length === 0 ? (
+              <div className="driver-empty-state" style={{ gridColumn: "1 / -1" }}>
+                <HelpCircle size={44} className="empty-icon" />
+                <h4>No Queries Found</h4>
+                <p>No queries match your current filter criteria.</p>
                 {isFiltersActive && (
                   <button
                     type="button"
@@ -583,218 +633,125 @@ const DriverQuery = () => {
                 )}
               </div>
             ) : (
-              <>
-                <div className="leave-requests-grid">
-                  {paginatedQueries.map((query) => {
-                    const isPending = (query.status || "pending").toLowerCase() === "pending";
-                    const submittedTime = query.submitted_at
-                      ? new Date(query.submitted_at).toLocaleString("en-IN", {
-                          day: "numeric",
-                          month: "short",
-                          hour: "2-digit",
-                          minute: "2-digit"
-                        })
-                      : "—";
-
-                    return (
-                      <div key={query.id} className="leave-card">
-                        {/* Card Header */}
-                        <div className="leave-card-header">
-                          <div className="leave-driver-info">
-                            <div className="leave-driver-badge">
-                              <User size={16} />
-                            </div>
-                            <div>
-                              <h3 className="leave-driver-name">
-                                {query.staffname || query.staffcode || "Driver"}
-                              </h3>
-                              <span className="leave-staff-code">
-                                ID: {query.staffcode}
-                              </span>
-                            </div>
-                          </div>
-                          <span
-                            className={`leave-status-badge status-${
-                              isPending ? "pending" : "approved"
-                            }`}
-                          >
-                            {isPending ? "PENDING" : "RESOLVED"}
-                          </span>
+              paginatedQueries.map((q) => {
+                const isPending = (q.status || "pending").toLowerCase() === "pending";
+                return (
+                  <div key={q.id} className="driver-query-card">
+                    <div className="query-card-header">
+                      <div className="query-driver-meta">
+                        <div className="query-avatar">
+                          <User size={16} />
                         </div>
-
-                        {/* Card Body Details */}
-                        <div className="leave-card-body">
-                          <div className="leave-meta-row">
-                            <div className="leave-meta-item">
-                              <Bus size={13} className="meta-icon" />
-                              <span>
-                                <strong>Vehicle:</strong>{" "}
-                                {query.vehicleid ? (
-                                  <span className="vehicle-tag">Vehicle #{query.vehicleid}</span>
-                                ) : (
-                                  <span className="unassigned-tag">Unassigned</span>
-                                )}
-                              </span>
-                            </div>
-                          </div>
-
-                          <div className="leave-reason-box">
-                            <strong className="reason-label">QUERY:</strong>
-                            <p className="reason-text">{query.query_text || "No query text provided."}</p>
-                          </div>
-
-                          <div className="leave-timestamp-row">
+                        <div>
+                          <strong className="query-driver-name">{q.staffname || "Assigned Driver"}</strong>
+                          <span className="query-driver-code">ID: {q.staffcode}</span>
+                        </div>
+                      </div>
+                      <span className={`status-pill ${isPending ? "status-pending" : "status-approved"}`}>
+                        {isPending ? (
+                          <>
                             <Clock size={12} />
-                            <span>Submitted: {submittedTime}</span>
-                          </div>
-                        </div>
-
-                        {/* Card Actions (For Pending Queries) */}
-                        {isPending && (
-                          <div className="leave-card-actions">
-                            <button
-                              type="button"
-                              className="leave-btn-approve"
-                              style={{ width: "100%" }}
-                              onClick={() => setQueryToResolve(query)}
-                              title="Resolve driver query"
-                            >
-                              <Check size={14} />
-                              <span>Resolve</span>
-                            </button>
-                          </div>
+                            <span>Pending</span>
+                          </>
+                        ) : (
+                          <>
+                            <Check size={12} />
+                            <span>Resolved</span>
+                          </>
                         )}
-                      </div>
-                    );
-                  })}
-                </div>
+                      </span>
+                    </div>
 
-                {/* Compact Pagination Bar */}
-                {totalPages > 1 && (
-                  <div className="driver-pagination-bar">
-                    <span className="pagination-info">
-                      Showing {(currentPage - 1) * itemsPerPage + 1}–
-                      {Math.min(currentPage * itemsPerPage, filteredQueries.length)} of{" "}
-                      {filteredQueries.length} queries (Page {currentPage} of {totalPages})
-                    </span>
+                    <div className="query-card-body">
+                      <p className="query-body-text">{q.query_text}</p>
+                    </div>
 
-                    <div className="pagination-controls">
-                      <button
-                        type="button"
-                        className="pagination-btn"
-                        onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                        disabled={currentPage === 1}
-                        aria-label="Previous Page"
-                      >
-                        <ChevronLeft size={16} />
-                        <span>Prev</span>
-                      </button>
-
-                      <div className="pagination-pages">
-                        {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => (
-                          <button
-                            key={page}
-                            type="button"
-                            className={`pagination-num-btn ${page === currentPage ? "active" : ""}`}
-                            onClick={() => setCurrentPage(page)}
-                          >
-                            {page}
-                          </button>
-                        ))}
-                      </div>
-
-                      <button
-                        type="button"
-                        className="pagination-btn"
-                        onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                        disabled={currentPage === totalPages}
-                        aria-label="Next Page"
-                      >
-                        <span>Next</span>
-                        <ChevronRight size={16} />
-                      </button>
+                    <div className="query-card-footer">
+                      <span className="query-time">
+                        <Clock size={12} />
+                        {q.submitted_at ? new Date(q.submitted_at).toLocaleString() : "Recently"}
+                      </span>
+                      {isPending && (
+                        <button
+                          type="button"
+                          className="driver-btn-resolve"
+                          onClick={() => setQueryToResolve(q)}
+                        >
+                          <Check size={13} />
+                          <span>Resolve</span>
+                        </button>
+                      )}
                     </div>
                   </div>
-                )}
-              </>
+                );
+              })
             )}
           </div>
+
+          {/* Admin Pagination */}
+          {totalPages > 1 && (
+            <div className="driver-pagination-footer" style={{ marginTop: "18px" }}>
+              <span className="pagination-info">
+                Showing page {currentPage} of {totalPages}
+              </span>
+              <div className="pagination-buttons">
+                <button
+                  type="button"
+                  className="page-btn"
+                  disabled={currentPage === 1}
+                  onClick={() => setCurrentPage((p) => Math.max(p - 1, 1))}
+                >
+                  <ChevronLeft size={15} />
+                  <span>Prev</span>
+                </button>
+                <button
+                  type="button"
+                  className="page-btn"
+                  disabled={currentPage === totalPages}
+                  onClick={() => setCurrentPage((p) => Math.min(p + 1, totalPages))}
+                >
+                  <span>Next</span>
+                  <ChevronRight size={15} />
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
-      {/* Resolve Confirmation Modal Dialog */}
+      {/* Confirmation Modal for Resolving Admin General Query */}
       {queryToResolve && (
-        <div className="driver-modal-overlay" role="dialog" aria-modal="true">
-          <div className="driver-modal-card confirm-modal-card">
-            <div className="driver-modal-header">
-              <div className="modal-title-block">
-                <h3 className="driver-modal-title">Resolve Driver Query</h3>
-                <p className="driver-modal-subtitle">
-                  Confirm resolution for driver inquiry
-                </p>
-              </div>
-              <button
-                type="button"
-                className="driver-modal-close"
-                onClick={() => setQueryToResolve(null)}
-                aria-label="Close modal"
-              >
-                <X size={18} />
-              </button>
+        <div className="driver-modal-backdrop" onClick={() => !isResolving && setQueryToResolve(null)}>
+          <div className="driver-confirm-dialog" onClick={(e) => e.stopPropagation()}>
+            <div className="dialog-header">
+              <CheckCircle2 size={24} color="#16a34a" />
+              <h3>Resolve Driver Query</h3>
             </div>
-
-            <div className="driver-modal-body">
-              <div className="confirm-prompt-box">
-                <CheckCircle2 size={36} color="#15803d" />
-                <p className="confirm-text">
-                  Are you sure you want to mark this query from{" "}
-                  <strong>{queryToResolve.staffname || queryToResolve.staffcode}</strong> as resolved?
-                </p>
-              </div>
-
-              <div className="confirm-query-details">
-                <div className="detail-item">
-                  <span className="detail-label">Driver Code:</span>
-                  <span className="detail-value">{queryToResolve.staffcode}</span>
-                </div>
-                <div className="detail-item">
-                  <span className="detail-label">Vehicle:</span>
-                  <span className="detail-value">{queryToResolve.vehicleid || "N/A"}</span>
-                </div>
-                <div className="detail-item">
-                  <span className="detail-label">Query:</span>
-                  <span className="detail-value query-excerpt">
-                    "{queryToResolve.query_text}"
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div className="driver-modal-footer">
+            <p className="dialog-text">
+              Mark query from <strong>{queryToResolve.staffname || queryToResolve.staffcode}</strong> as resolved?
+            </p>
+            <div className="dialog-actions">
               <button
                 type="button"
                 className="driver-btn-secondary"
-                onClick={() => setQueryToResolve(null)}
                 disabled={isResolving}
+                onClick={() => setQueryToResolve(null)}
               >
                 Cancel
               </button>
               <button
                 type="button"
-                className="driver-btn-primary driver-btn-submit"
-                onClick={handleConfirmResolve}
+                className="driver-btn-primary"
                 disabled={isResolving}
+                onClick={handleConfirmResolve}
               >
                 {isResolving ? (
                   <>
-                    <Loader2 size={16} className="spinner" />
+                    <Loader2 size={15} className="spinner" />
                     <span>Resolving...</span>
                   </>
                 ) : (
-                  <>
-                    <Check size={16} />
-                    <span>Confirm Resolve</span>
-                  </>
+                  <span>Confirm Resolve</span>
                 )}
               </button>
             </div>

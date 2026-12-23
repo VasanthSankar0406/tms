@@ -8,7 +8,6 @@
     align-items: center;
     justify-content: center;
     width: 100%;
-    min-height: calc(100vh - 80px);
     padding: 40px 20px;
     background: linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%);
 }
@@ -199,7 +198,6 @@
     align-items: center;
     justify-content: center;
     width: 100%;
-    min-height: calc(100vh - 80px);
     padding: 40px 20px;
     background: linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%);
 }

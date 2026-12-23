@@ -297,51 +297,360 @@
 }
 
 /* --------------------------------------------------------------------------
-   2. DRIVER SUBMISSION MODE STYLING
+   2. DRIVER SUBMISSION MODE STYLING (COMPACT & POLISHED UI)
    -------------------------------------------------------------------------- */
-.driver-submit-card {
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
+.driver-leave-container {
+  width: 100%;
+  max-width: 820px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-sizing: border-box;
+}
+
+/* Breadcrumb Navigation */
+.driver-leave-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.82rem;
+  color: #64748b;
+  margin-bottom: 2px;
+}
+
+.driver-leave-back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: transparent;
+  border: none;
+  color: #1d6a9a;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0;
+  transition: color 0.15s ease;
+}
+
+.driver-leave-back-link:hover {
+  color: #10385d;
+  text-decoration: underline;
+}
+
+.driver-leave-breadcrumb-sep {
+  color: #94a3b8;
+  font-size: 0.75rem;
+}
+
+.driver-leave-breadcrumb-item {
+  color: #64748b;
+  font-weight: 500;
+}
+
+.driver-leave-breadcrumb-current {
+  color: #10243a;
+  font-weight: 600;
+}
+
+/* Page Header (Heading & Subtitle) */
+.driver-leave-header {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-bottom: 2px;
+}
+
+.driver-leave-title {
+  margin: 0;
+  font-size: 1.45rem;
+  font-weight: 700;
+  color: #10243a;
+  letter-spacing: -0.01em;
+}
+
+.driver-leave-subtitle {
+  margin: 0;
+  font-size: 0.84rem;
+  color: #5c7084;
+}
+
+/* Flash Notification Card */
+.driver-leave-flash {
   border-radius: 12px;
-  padding: 20px 24px;
-  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+  padding: 12px 16px;
+  margin-bottom: 4px;
+  box-shadow: 0 4px 16px rgba(11, 30, 52, 0.06);
+  animation: leaveFlashIn 0.2s ease;
+}
+
+@keyframes leaveFlashIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.driver-leave-flash-success {
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  color: #15803d;
+}
+
+.driver-leave-flash-danger {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+}
+
+.driver-leave-flash-inner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.driver-leave-flash-badge {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.driver-leave-flash-content {
+  font-size: 0.85rem;
+}
+
+.driver-leave-flash-title {
+  font-weight: 700;
+}
+
+/* Main Form Card */
+.driver-leave-card {
+  background: #ffffff;
+  border: 1px solid rgba(15, 35, 60, 0.08);
+  border-radius: 18px;
+  box-shadow: 0 10px 30px rgba(11, 30, 52, 0.05);
+  padding: 24px 28px;
+  box-sizing: border-box;
 }
 
 .driver-leave-form {
   display: flex;
   flex-direction: column;
+  gap: 16px;
 }
 
-.form-grid-2 {
+/* Form Rows */
+.driver-leave-row-2 {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 14px;
+  gap: 16px;
 }
 
-.leave-duration-preview {
+.driver-leave-field {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 14px;
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
-  border-radius: 7px;
-  color: #1e40af;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.driver-leave-field label {
   font-size: 0.82rem;
+  font-weight: 600;
+  color: #1e3a5f;
+  display: flex;
+  align-items: center;
+  gap: 4px;
 }
 
-.leave-validation-alert {
+.driver-leave-field label .req {
+  color: #dc2626;
+  font-weight: 700;
+}
+
+.driver-leave-field input,
+.driver-leave-field select,
+.driver-leave-field textarea {
+  width: 100%;
+  border: 1px solid #cad8e5;
+  border-radius: 10px;
+  background: #fbfdff;
+  font-size: 0.88rem;
+  font-family: inherit;
+  color: #10243a;
+  box-sizing: border-box;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+
+.driver-leave-field input,
+.driver-leave-field select {
+  height: 40px;
+  padding: 0 13px;
+}
+
+.driver-leave-field textarea {
+  height: 84px;
+  min-height: 84px;
+  max-height: 140px;
+  padding: 10px 13px;
+  resize: vertical;
+  line-height: 1.45;
+}
+
+.driver-leave-field input:focus,
+.driver-leave-field select:focus,
+.driver-leave-field textarea:focus {
+  border-color: #1d6a9a;
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(29, 106, 154, 0.12);
+  background: #ffffff;
+}
+
+/* Duration Preview Badge */
+.driver-leave-duration-preview {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 12px;
+  padding: 8px 12px;
+  background: #f0f7fd;
+  border: 1px solid #cbe3f8;
+  border-radius: 8px;
+  color: #155185;
+  font-size: 0.82rem;
+  margin-top: 4px;
+}
+
+/* Validation Alert */
+.driver-leave-alert {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 10px 14px;
   background: #fef2f2;
   border: 1px solid #fecaca;
-  border-radius: 7px;
+  border-radius: 10px;
   color: #dc2626;
-  font-size: 0.82rem;
+  font-size: 0.84rem;
   font-weight: 600;
+}
+
+/* Action Buttons */
+.driver-leave-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.driver-leave-btn-primary,
+.driver-leave-btn-secondary {
+  height: 40px;
+  border-radius: 10px;
+  font-size: 0.88rem;
+  font-family: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: all 0.15s ease;
+}
+
+.driver-leave-btn-primary {
+  padding: 0 22px;
+  border: none;
+  background: linear-gradient(90deg, #10385d, #1d6a9a);
+  color: #ffffff;
+  font-weight: 700;
+  box-shadow: 0 4px 14px rgba(16, 56, 93, 0.22);
+}
+
+.driver-leave-btn-primary:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(16, 56, 93, 0.3);
+}
+
+.driver-leave-btn-primary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.driver-leave-btn-secondary {
+  padding: 0 20px;
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+  color: #334155;
+  font-weight: 600;
+}
+
+.driver-leave-btn-secondary:hover {
+  background: #f1f5f9;
+  border-color: #94a3b8;
+  color: #0f2744;
+}
+
+/* History Section */
+.driver-leave-history {
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid #e8f0f6;
+}
+
+.driver-leave-history-title {
+  margin: 0 0 12px 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: #10243a;
+}
+
+.driver-leave-history-empty {
+  color: #64748b;
+  font-size: 0.84rem;
+  margin: 0;
+}
+
+.driver-leave-table-container {
+  width: 100%;
+  overflow-x: auto;
+  border-radius: 12px;
+  border: 1px solid #e2e8f0;
+  background: #ffffff;
+}
+
+.driver-leave-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.84rem;
+  text-align: left;
+}
+
+.driver-leave-table th {
+  background: #f8fafc;
+  color: #475569;
+  font-weight: 700;
+  font-size: 0.76rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 10px 14px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.driver-leave-table td {
+  padding: 11px 14px;
+  border-bottom: 1px solid #f1f5f9;
+  color: #1e293b;
+}
+
+.driver-leave-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.driver-leave-table tbody tr:hover {
+  background: #f8fafc;
 }
 
 /* --------------------------------------------------------------------------
@@ -362,7 +671,22 @@
     grid-template-columns: 1fr;
   }
 
-  .form-grid-2 {
+  .driver-leave-card {
+    padding: 18px 20px;
+  }
+
+  .driver-leave-row-2 {
     grid-template-columns: 1fr;
+    gap: 14px;
+  }
+
+  .driver-leave-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .driver-leave-btn-primary,
+  .driver-leave-btn-secondary {
+    width: 100%;
   }
 }

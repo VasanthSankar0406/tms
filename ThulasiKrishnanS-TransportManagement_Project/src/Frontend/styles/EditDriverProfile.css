@@ -1,171 +1,113 @@
 /* ========================================
-   EDIT DRIVER PROFILE - MODERN LIGHT THEME
+   EDIT DRIVER PROFILE - DRIVER PORTAL THEME
    ======================================== */
 
 .edit-driver-container {
-    min-height: calc(100vh - 80px);
-    background: linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%);
-    padding: 40px 20px;
-    display: flex;
-    justify-content: center;
-    align-items: flex-start;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
 .edit-form-card {
-    background: white;
-    width: 100%;
-    max-width: 600px;
-    padding: 40px;
-    border-radius: 16px;
-    box-shadow: 0 15px 35px rgba(0, 0, 0, 0.1);
-    animation: slideUp 0.5s ease-out;
-    margin-top: 20px;
-}
-
-.edit-form-card h1 {
-    text-align: center;
-    color: #2d3436;
-    margin-bottom: 30px;
-    font-size: 1.8rem;
-    position: relative;
-    padding-bottom: 15px;
-}
-
-.edit-form-card h1::after {
-    content: '';
-    position: absolute;
-    bottom: 0;
-    left: 50%;
-    transform: translateX(-50%);
-    width: 60px;
-    height: 4px;
-    background: #6c5ce7;
-    border-radius: 2px;
+  background: rgba(255, 255, 255, 0.95);
+  width: 100%;
+  max-width: 760px;
+  padding: 32px 36px;
+  border-radius: 22px;
+  border: 1px solid rgba(9, 31, 55, 0.08);
+  box-shadow: 0 18px 40px rgba(11, 30, 52, 0.08);
 }
 
 .edit-driver-form {
-    display: flex;
-    flex-direction: column;
-    gap: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
 }
 
 .form-group {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .form-group label {
-    font-weight: 600;
-    color: #636e72;
-    display: flex;
-    align-items: center;
-    gap: 8px;
+  font-weight: 700;
+  color: #314b64;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.92rem;
 }
 
 .form-group label svg {
-    color: #6c5ce7;
+  color: #2c648f;
 }
 
 .form-group input {
-    padding: 12px 15px;
-    border: 1px solid #dfe6e9;
-    border-radius: 8px;
-    font-size: 1rem;
-    background: #fdfdfd;
-    color: #2d3436;
-    transition: all 0.2s;
+  padding: 13px 16px;
+  border: 1px solid #cad8e5;
+  border-radius: 12px;
+  font-size: 0.96rem;
+  background: #fbfdff;
+  color: #10243a;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .form-group input:focus {
-    border-color: #6c5ce7;
-    outline: none;
-    box-shadow: 0 0 0 3px rgba(108, 92, 231, 0.1);
-    background: white;
+  border-color: #2c648f;
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(44, 100, 143, 0.12);
+  background: #ffffff;
 }
 
 .form-group input[type="file"] {
-    padding: 10px;
-    background: #f0f2f5;
-    border: 1px dashed #b2bec3;
+  padding: 10px;
+  background: #f0f4f9;
+  border: 1px dashed #b2c5d8;
+  border-radius: 12px;
 }
 
 .photo-preview {
-    width: 100px;
-    height: 100px;
-    border-radius: 50%;
-    object-fit: cover;
-    margin: 10px auto 0;
-    border: 3px solid #6c5ce7;
-    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.1);
+  width: 100px;
+  height: 100px;
+  border-radius: 18px;
+  object-fit: cover;
+  margin: 10px 0 0;
+  border: 3px solid #d4e3f0;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
 }
 
 .btn-submit {
-    margin-top: 10px;
-    padding: 14px;
-    background: linear-gradient(135deg, #6c5ce7, #a29bfe);
-    color: white;
-    border: none;
-    border-radius: 8px;
-    font-size: 1.1rem;
-    font-weight: 600;
-    cursor: pointer;
-    transition: all 0.2s;
-    box-shadow: 0 4px 15px rgba(108, 92, 231, 0.3);
+  margin-top: 10px;
+  padding: 14px 24px;
+  background: linear-gradient(90deg, #10385d, #1d6a9a);
+  color: white;
+  border: none;
+  border-radius: 12px;
+  font-size: 1rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+  box-shadow: 0 10px 24px rgba(16, 56, 93, 0.18);
+  align-self: flex-start;
 }
 
 .btn-submit:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 6px 20px rgba(108, 92, 231, 0.4);
+  transform: translateY(-1px);
+  box-shadow: 0 14px 28px rgba(16, 56, 93, 0.26);
 }
 
 .btn-submit:active {
-    transform: translateY(0);
+  transform: translateY(0);
 }
 
-@keyframes slideUp {
-    from {
-        opacity: 0;
-        transform: translateY(20px);
-    }
+@media (max-width: 640px) {
+  .edit-form-card {
+    padding: 20px;
+  }
 
-    to {
-        opacity: 1;
-        transform: translateY(0);
-    }
-}
-
-/* Shared Back Button Style */
-.back-btn {
-    position: fixed;
-    top: 90px;
-    left: 20px;
-    background: white;
-    border: 1px solid #e1e8ef;
-    color: #2d3436;
-    padding: 10px;
-    border-radius: 50%;
-    cursor: pointer;
-    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
-    z-index: 100;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transition: all 0.2s;
-}
-
-.back-btn:hover {
-    background: #6c5ce7;
-    color: white;
-    transform: scale(1.1);
-}
-
-@media (max-width: 480px) {
-    .edit-form-card {
-        padding: 20px;
-    }
-
-    .back-btn {
-        top: 20px;
-    }
+  .btn-submit {
+    width: 100%;
+  }
 }

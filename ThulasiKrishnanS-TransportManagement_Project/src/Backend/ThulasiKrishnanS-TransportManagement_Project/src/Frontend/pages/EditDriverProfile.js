@@ -1,9 +1,18 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
-import { FaUser, FaPhone, FaHome, FaMapMarkerAlt, FaCity, FaMap, FaMapPin, FaCamera, FaArrowLeft } from 'react-icons/fa';
-import DriverPageHeader from '../components/DriverPageHeader';
-import { API_URL } from '../../Frontend/config';
+import {
+  FaUser,
+  FaPhone,
+  FaHome,
+  FaMapMarkerAlt,
+  FaCity,
+  FaMap,
+  FaMapPin,
+  FaCamera,
+  FaArrowLeft
+} from 'react-icons/fa';
+import { API_URL } from '../config';
 import '../styles/EditDriverProfile.css';
 
 const EditDriverProfile = () => {
@@ -115,21 +124,42 @@ const EditDriverProfile = () => {
     }
   };
 
-  if (loading) return <div className="loading">Loading...</div>;
+  const handleBack = () => {
+    if (window.history.length > 1) {
+      navigate(-1);
+    } else {
+      navigate('/driver-dashboard');
+    }
+  };
+
+  if (loading) return <div className="loading">Loading form...</div>;
   if (error) return <div className="error">{error}</div>;
 
   return (
     <div className="edit-driver-container">
-      <button className="back-btn" onClick={() => navigate(-1)}>
-        <FaArrowLeft />
-      </button>
-      <div className="edit-form-card">
-        <h1>Edit Driver Profile</h1>
-        <DriverPageHeader />
-        <form onSubmit={handleSubmit} className="edit-driver-form">
+      <div className="driver-dashboard-content-topbar">
+        <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+          <button
+            className="back-btn"
+            onClick={handleBack}
+            title="Back to Dashboard"
+            aria-label="Back to Dashboard"
+          >
+            <FaArrowLeft />
+          </button>
+          <div>
+            <p className="driver-dashboard-content-eyebrow">Driver Workspace</p>
+            <h2>Edit Driver Profile</h2>
+          </div>
+        </div>
+      </div>
 
+      <div className="edit-form-card">
+        <form onSubmit={handleSubmit} className="edit-driver-form">
           <div className="form-group">
-            <label><FaUser /> Staff Name *</label>
+            <label>
+              <FaUser /> Staff Name *
+            </label>
             <input
               type="text"
               name="staffname"
@@ -141,7 +171,9 @@ const EditDriverProfile = () => {
           </div>
 
           <div className="form-group">
-            <label><FaPhone /> Mobile Number *</label>
+            <label>
+              <FaPhone /> Mobile Number *
+            </label>
             <input
               type="text"
               name="mobileno"
@@ -153,7 +185,9 @@ const EditDriverProfile = () => {
           </div>
 
           <div className="form-group">
-            <label><FaHome /> Door No</label>
+            <label>
+              <FaHome /> Door No
+            </label>
             <input
               type="text"
               name="doorno"
@@ -164,7 +198,9 @@ const EditDriverProfile = () => {
           </div>
 
           <div className="form-group">
-            <label><FaMapMarkerAlt /> Street Name</label>
+            <label>
+              <FaMapMarkerAlt /> Street Name
+            </label>
             <input
               type="text"
               name="streetname"
@@ -175,7 +211,9 @@ const EditDriverProfile = () => {
           </div>
 
           <div className="form-group">
-            <label><FaCity /> City</label>
+            <label>
+              <FaCity /> City
+            </label>
             <input
               type="text"
               name="city"
@@ -186,7 +224,9 @@ const EditDriverProfile = () => {
           </div>
 
           <div className="form-group">
-            <label><FaMap /> State</label>
+            <label>
+              <FaMap /> State
+            </label>
             <input
               type="text"
               name="state"
@@ -197,7 +237,9 @@ const EditDriverProfile = () => {
           </div>
 
           <div className="form-group">
-            <label><FaMapPin /> Pincode</label>
+            <label>
+              <FaMapPin /> Pincode
+            </label>
             <input
               type="text"
               name="pincode"
@@ -208,14 +250,18 @@ const EditDriverProfile = () => {
           </div>
 
           <div className="form-group">
-            <label><FaCamera /> Driver Photo</label>
+            <label>
+              <FaCamera /> Driver Photo
+            </label>
             <input type="file" accept="image/*" onChange={handlePhotoChange} />
             {photoPreview && (
               <img src={photoPreview} alt="Driver Preview" className="photo-preview" />
             )}
           </div>
 
-          <button type="submit" className="btn-submit">Save Changes</button>
+          <button type="submit" className="btn-submit">
+            Save Changes
+          </button>
         </form>
       </div>
     </div>

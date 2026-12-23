@@ -1,5 +1,27 @@
 const express = require('express');
 const router = express.Router();
+const internshipStore = require('../internshipStore');
+
+// Students away on Internship / Placement / Industrial Visit are reported as
+// "on_duty" instead of "absent". This is worked out when attendance is read
+// (from the internship dates), so the attendance table's ENUM is unchanged and
+// entries added or removed later are reflected automatically.
+const onDutyMapSafe = async (connection, date) => {
+    try {
+        return await internshipStore.activeByRollno(connection, date);
+    } catch (error) {
+        console.error('Could not load internship entries for attendance:', error.message);
+        return new Map();
+    }
+};
+
+const withOnDuty = (row, entry) => ({
+    ...row,
+    on_duty: Boolean(entry),
+    on_duty_label: entry ? internshipStore.dutyLabel(entry) : null,
+    on_duty_company: entry ? entry.company : null,
+    on_duty_until: entry ? entry.to_date : null
+});
 
 // Get students for a specific route (driver's route)
 router.get('/getStudentsByRoute/:routeid', (req, res) => {
@@ -15,7 +37,7 @@ router.get('/getStudentsByRoute/:routeid', (req, res) => {
     const connection = req.app.locals.connection;
     const query = 'SELECT rollno, name, role, branch FROM traveller WHERE routeid = ? ORDER BY rollno';
 
-    connection.query(query, [routeid], (err, results) => {
+    connection.query(query, [routeid], async (err, results) => {
         if (err) {
             console.error('Database error:', err);
             return res.status(500).json({
@@ -24,7 +46,8 @@ router.get('/getStudentsByRoute/:routeid', (req, res) => {
             });
         }
 
-        return res.json(results);
+        const onDuty = await onDutyMapSafe(connection, internshipStore.todayString());
+        return res.json(results.map((row) => withOnDuty(row, onDuty.get(internshipStore.normRoll(row.rollno)))));
     });
 });
 
@@ -48,7 +71,7 @@ router.get('/getAttendance/:routeid/:date', (req, res) => {
         ORDER BY t.rollno
     `;
 
-    connection.query(query, [date, routeid], (err, results) => {
+    connection.query(query, [date, routeid], async (err, results) => {
         if (err) {
             console.error('Database error:', err);
             return res.status(500).json({
@@ -57,7 +80,17 @@ router.get('/getAttendance/:routeid/:date', (req, res) => {
             });
         }
 
-        return res.json(results);
+        // On Duty replaces Absent (or no mark) for students away on that date
+        const onDuty = await onDutyMapSafe(connection, internshipStore.toDateString(date));
+        return res.json(results.map((row) => {
+            const entry = onDuty.get(internshipStore.normRoll(row.rollno));
+            const annotated = withOnDuty(row, entry);
+            if (entry && row.status !== 'present') {
+                annotated.recorded_status = row.status || null;
+                annotated.status = 'on_duty';
+            }
+            return annotated;
+        }));
     });
 });
 
@@ -98,7 +131,10 @@ router.post('/markAttendance', (req, res) => {
             return;
         }
 
-        attendanceData.forEach(({ rollno, status }) => {
+        attendanceData.forEach(({ rollno, status: requestedStatus }) => {
+            // The attendance.status column only allows present/absent; On Duty is
+            // derived from internship dates when attendance is read back.
+            const status = requestedStatus === 'on_duty' ? 'absent' : requestedStatus;
             const query = `
                 INSERT INTO attendance (rollno, attendance_date, status, marked_by)
                 VALUES (?, ?, ?, ?)
@@ -140,8 +176,9 @@ router.post('/markAttendance', (req, res) => {
     });
 });
 
-// Get attendance summary for a route and date range
-router.get('/getAttendanceSummary/:routeid', (req, res) => {
+// Get attendance summary for a route and date range.
+// Days on which a student was away on Internship / Placement count as on_duty_days, not absent_days.
+router.get('/getAttendanceSummary/:routeid', async (req, res) => {
     const { routeid } = req.params;
     const { startDate, endDate } = req.query;
 
@@ -153,37 +190,61 @@ router.get('/getAttendanceSummary/:routeid', (req, res) => {
     }
 
     const connection = req.app.locals.connection;
-    let query = `
-        SELECT
-            t.rollno,
-            t.name,
-            COUNT(CASE WHEN a.status = 'present' THEN 1 END) as present_days,
-            COUNT(CASE WHEN a.status = 'absent' THEN 1 END) as absent_days,
-            COUNT(a.id) as total_days
-        FROM traveller t
-        LEFT JOIN attendance a ON t.rollno = a.rollno
-    `;
 
-    const params = [routeid];
+    try {
+        const [students] = await connection.promise().query(
+            'SELECT rollno, name FROM traveller WHERE routeid = ? ORDER BY rollno',
+            [routeid]
+        );
 
-    if (startDate && endDate) {
-        query += ' AND a.attendance_date BETWEEN ? AND ?';
-        params.push(startDate, endDate);
-    }
-
-    query += ' WHERE t.routeid = ? GROUP BY t.rollno, t.name ORDER BY t.rollno';
-
-    connection.query(query, params, (err, results) => {
-        if (err) {
-            console.error('Database error:', err);
-            return res.status(500).json({
-                success: false,
-                message: 'Database error'
-            });
+        let attendanceQuery = `
+            SELECT a.rollno, a.attendance_date, a.status
+            FROM attendance a
+            JOIN traveller t ON t.rollno = a.rollno
+            WHERE t.routeid = ?
+        `;
+        const params = [routeid];
+        if (startDate && endDate) {
+            attendanceQuery += ' AND a.attendance_date BETWEEN ? AND ?';
+            params.push(startDate, endDate);
         }
+        const [marks] = await connection.promise().query(attendanceQuery, params);
 
-        return res.json(results);
-    });
+        let entries = [];
+        try {
+            entries = await internshipStore.listInternships(connection);
+        } catch (error) {
+            console.error('Could not load internship entries for attendance summary:', error.message);
+        }
+        const isOnDuty = (rollno, date) =>
+            entries.some((e) => internshipStore.normRoll(e.rollno) === internshipStore.normRoll(rollno) && internshipStore.isActiveOn(e, date));
+
+        const summary = new Map(students.map((s) => [
+            internshipStore.normRoll(s.rollno),
+            { rollno: s.rollno, name: s.name, present_days: 0, absent_days: 0, on_duty_days: 0, total_days: 0 }
+        ]));
+
+        marks.forEach((mark) => {
+            const row = summary.get(internshipStore.normRoll(mark.rollno));
+            if (!row) return;
+            row.total_days += 1;
+            if (mark.status === 'present') {
+                row.present_days += 1;
+            } else if (isOnDuty(mark.rollno, internshipStore.toDateString(mark.attendance_date))) {
+                row.on_duty_days += 1;
+            } else if (mark.status === 'absent') {
+                row.absent_days += 1;
+            }
+        });
+
+        return res.json(Array.from(summary.values()));
+    } catch (err) {
+        console.error('Database error:', err);
+        return res.status(500).json({
+            success: false,
+            message: 'Database error'
+        });
+    }
 });
 
 // Submit student attendance count by driver
@@ -252,7 +313,7 @@ router.get('/getStudentCounts', (req, res) => {
 
     query += ' ORDER BY sac.attendance_date DESC, sac.vehicleid';
 
-    connection.query(query, params, (err, results) => {
+    connection.query(query, params, async (err, results) => {
         if (err) {
             console.error('Database error:', err);
             return res.status(500).json({
@@ -261,7 +322,38 @@ router.get('/getStudentCounts', (req, res) => {
             });
         }
 
-        return res.json(results);
+        // For each submitted count, list the route's students who were On Duty
+        // (internship / placement) that day, so they are not treated as absent.
+        try {
+            const entries = await internshipStore.listInternships(connection);
+            if (!entries.length) {
+                return res.json(results.map((r) => ({ ...r, on_duty_count: 0, on_duty_students: [] })));
+            }
+            const [travellers] = await connection.promise().query(
+                'SELECT rollno, name, routeid FROM traveller WHERE rollno IN (?)',
+                [[...new Set(entries.map((e) => String(e.rollno)))]]
+            );
+            const routeByRoll = new Map(travellers.map((t) => [internshipStore.normRoll(t.rollno), t]));
+
+            return res.json(results.map((record) => {
+                const date = internshipStore.toDateString(record.attendance_date);
+                const onDuty = entries
+                    .filter((e) => {
+                        const t = routeByRoll.get(internshipStore.normRoll(e.rollno));
+                        return t && String(t.routeid) === String(record.routeid) && internshipStore.isActiveOn(e, date);
+                    })
+                    .map((e) => ({
+                        rollno: e.rollno,
+                        name: routeByRoll.get(internshipStore.normRoll(e.rollno)).name || e.name,
+                        label: internshipStore.dutyLabel(e),
+                        company: e.company
+                    }));
+                return { ...record, on_duty_count: onDuty.length, on_duty_students: onDuty };
+            }));
+        } catch (error) {
+            console.error('Could not add On Duty counts:', error.message);
+            return res.json(results);
+        }
     });
 });
 

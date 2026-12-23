@@ -393,171 +393,178 @@ const LeaveRequest = () => {
   // ==========================================================================
   if (isDriver) {
     return (
-      <div className="leave-master-container">
-        <div className="leave-box-wrapper" style={{ maxWidth: "800px" }}>
-          <div className="vm-breadcrumb-nav">
-            <span className="link" onClick={() => navigate(-1)}>
-              <ArrowLeft size={13} style={{ display: "inline", verticalAlign: "middle" }} /> Back
-            </span>
-            <span className="sep">/</span>
-            <span className="current">Driver Portal</span>
-            <span className="sep">/</span>
-            <span className="current">Submit Leave Request</span>
-          </div>
+      <div className="driver-leave-container">
+        {/* Breadcrumb Navigation */}
+        <div className="driver-leave-breadcrumb">
+          <button
+            type="button"
+            className="driver-leave-back-link"
+            onClick={() => (window.history.length > 1 ? navigate(-1) : navigate("/driver-dashboard"))}
+          >
+            <ArrowLeft size={13} style={{ display: "inline", verticalAlign: "middle" }} /> Back
+          </button>
+          <span className="driver-leave-breadcrumb-sep">/</span>
+          <span className="driver-leave-breadcrumb-item">Driver Portal</span>
+          <span className="driver-leave-breadcrumb-sep">/</span>
+          <span className="driver-leave-breadcrumb-current">Submit Leave Request</span>
+        </div>
 
-          <div className="vm-page-header">
-            <div className="vm-header-left">
-              <h1 className="vm-page-title">Submit Leave Request</h1>
-              <p className="vm-page-subtitle">
-                Apply for temporary absence and notify fleet management
-              </p>
+        {/* Page Heading & Subtitle */}
+        <div className="driver-leave-header">
+          <h1 className="driver-leave-title">Submit Leave Request</h1>
+          <p className="driver-leave-subtitle">
+            Apply for temporary absence and notify fleet management
+          </p>
+        </div>
+
+        {/* Auto-Dismissing Flash Notification */}
+        {flashCard && (
+          <aside className={`driver-leave-flash driver-leave-flash-${flashCard.type || "success"}`}>
+            <div className="driver-leave-flash-inner">
+              <div className="driver-leave-flash-badge">
+                {flashCard.type === "danger" ? <AlertCircle size={18} /> : <CheckCircle2 size={18} />}
+              </div>
+              <div className="driver-leave-flash-content">
+                <strong className="driver-leave-flash-title">{flashCard.title}: </strong>
+                <span>{flashCard.message}</span>
+              </div>
             </div>
-          </div>
+          </aside>
+        )}
 
-          {flashCard && (
-            <aside className={`vm-flash-card vm-flash-card-${flashCard.type || "success"}`}>
-              <div className="vm-flash-card-inner">
-                <div className="vm-flash-card-badge">
-                  {flashCard.type === "danger" ? <AlertCircle size={18} /> : <CheckCircle2 size={18} />}
-                </div>
-                <div className="vm-flash-card-content">
-                  <strong className="vm-flash-card-title">{flashCard.title}: </strong>
-                  <span>{flashCard.message}</span>
-                </div>
-              </div>
-            </aside>
-          )}
-
-          <div className="driver-submit-card">
-            <form onSubmit={handleDriverSubmit} className="driver-leave-form">
-              <div className="form-grid-2">
-                <div className="driver-field-group">
-                  <label htmlFor="leaveType">
-                    Leave Type <span className="req">*</span>
-                  </label>
-                  <select
-                    id="leaveType"
-                    name="leaveType"
-                    value={leaveType}
-                    onChange={handleDriverInputChange}
-                  >
-                    <option value="full">Full Day Leave</option>
-                    <option value="half_morning">Half Day (Morning Shift)</option>
-                    <option value="half_afternoon">Half Day (Afternoon Shift)</option>
-                  </select>
-                </div>
-
-                <div className="driver-field-group">
-                  <label htmlFor="numOfDays">
-                    Number of Days <span className="req">*</span>
-                  </label>
-                  <input
-                    type="number"
-                    id="numOfDays"
-                    name="numOfDays"
-                    value={formData.numOfDays}
-                    onChange={handleDriverInputChange}
-                    required
-                    min="0.5"
-                    step="0.5"
-                    placeholder="1 or 0.5"
-                  />
-                </div>
-
-                <div className="driver-field-group full-width">
-                  <label htmlFor="leaveDate">
-                    Start Date <span className="req">*</span>
-                  </label>
-                  <input
-                    type="date"
-                    id="leaveDate"
-                    name="leaveDate"
-                    value={formData.leaveDate}
-                    onChange={handleDriverInputChange}
-                    required
-                    min={new Date().toISOString().split("T")[0]}
-                  />
-                </div>
-
-                {formData.leaveDate && formData.numOfDays > 0 && (
-                  <div className="leave-duration-preview full-width">
-                    <Calendar size={15} />
-                    <span>
-                      <strong>Leave Period:</strong> {formData.numOfDays} day(s), starting{" "}
-                      {new Date(formData.leaveDate).toLocaleDateString("en-IN", {
-                        weekday: "short",
-                        day: "numeric",
-                        month: "short",
-                        year: "numeric"
-                      })}
-                    </span>
-                  </div>
-                )}
-
-                <div className="driver-field-group full-width">
-                  <label htmlFor="reason">
-                    Reason for Leave <span className="req">*</span>
-                  </label>
-                  <textarea
-                    id="reason"
-                    name="reason"
-                    value={formData.reason}
-                    onChange={handleDriverInputChange}
-                    required
-                    placeholder="Please specify a clear reason for your absence"
-                    rows="3"
-                  />
-                </div>
+        {/* Form Card */}
+        <div className="driver-leave-card">
+          <form onSubmit={handleDriverSubmit} className="driver-leave-form">
+            {/* First row — two equal-width columns */}
+            <div className="driver-leave-row-2">
+              <div className="driver-leave-field">
+                <label htmlFor="leaveType">
+                  Leave Type <span className="req">*</span>
+                </label>
+                <select
+                  id="leaveType"
+                  name="leaveType"
+                  value={leaveType}
+                  onChange={handleDriverInputChange}
+                >
+                  <option value="full">Full Day Leave</option>
+                  <option value="half_morning">Half Day (Morning Shift)</option>
+                  <option value="half_afternoon">Half Day (Afternoon Shift)</option>
+                </select>
               </div>
 
-              {validationError && (
-                <div className="leave-validation-alert">
-                  <AlertCircle size={15} />
-                  <span>{validationError}</span>
+              <div className="driver-leave-field">
+                <label htmlFor="numOfDays">
+                  Number of Days <span className="req">*</span>
+                </label>
+                <input
+                  type="number"
+                  id="numOfDays"
+                  name="numOfDays"
+                  value={formData.numOfDays}
+                  onChange={handleDriverInputChange}
+                  required
+                  min="0.5"
+                  step="0.5"
+                  placeholder="1 or 0.5"
+                />
+              </div>
+            </div>
+
+            {/* Second row — full width */}
+            <div className="driver-leave-field">
+              <label htmlFor="leaveDate">
+                Start Date <span className="req">*</span>
+              </label>
+              <input
+                type="date"
+                id="leaveDate"
+                name="leaveDate"
+                value={formData.leaveDate}
+                onChange={handleDriverInputChange}
+                required
+                min={new Date().toISOString().split("T")[0]}
+              />
+
+              {formData.leaveDate && formData.numOfDays > 0 && (
+                <div className="driver-leave-duration-preview">
+                  <Calendar size={15} />
+                  <span>
+                    <strong>Leave Period:</strong> {formData.numOfDays} day(s), starting{" "}
+                    {new Date(formData.leaveDate).toLocaleDateString("en-IN", {
+                      weekday: "short",
+                      day: "numeric",
+                      month: "short",
+                      year: "numeric"
+                    })}
+                  </span>
                 </div>
               )}
+            </div>
 
-              <div style={{ marginTop: "16px", display: "flex", gap: "12px" }}>
-                <button
-                  type="submit"
-                  className="vm-btn-primary"
-                  disabled={submitLoading || Boolean(validationError)}
-                  style={{ height: "40px", padding: "0 22px" }}
-                >
-                  {submitLoading ? (
-                    <>
-                      <Loader2 size={15} className="spin-icon" />
-                      <span>Submitting...</span>
-                    </>
-                  ) : (
-                    <span>Submit Leave Application</span>
-                  )}
-                </button>
+            {/* Third row — full width */}
+            <div className="driver-leave-field">
+              <label htmlFor="reason">
+                Reason for Leave <span className="req">*</span>
+              </label>
+              <textarea
+                id="reason"
+                name="reason"
+                value={formData.reason}
+                onChange={handleDriverInputChange}
+                required
+                placeholder="Please specify a clear reason for your absence"
+                rows="3"
+              />
+            </div>
 
-                <button
-                  type="button"
-                  className="vm-btn-secondary"
-                  onClick={() => setShowHistory(!showHistory)}
-                  style={{ height: "40px" }}
-                >
-                  <History size={15} />
-                  <span>{showHistory ? "Hide History" : "View Leave History"}</span>
-                </button>
+            {/* Validation Alert */}
+            {validationError && (
+              <div className="driver-leave-alert">
+                <AlertCircle size={15} />
+                <span>{validationError}</span>
               </div>
-            </form>
-          </div>
+            )}
+
+            {/* Fourth row — Action Buttons */}
+            <div className="driver-leave-actions">
+              <button
+                type="submit"
+                className="driver-leave-btn-primary"
+                disabled={submitLoading || Boolean(validationError)}
+              >
+                {submitLoading ? (
+                  <>
+                    <Loader2 size={16} className="spin-icon" />
+                    <span>Submitting...</span>
+                  </>
+                ) : (
+                  <span>Submit Leave Application</span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                className="driver-leave-btn-secondary"
+                onClick={() => setShowHistory(!showHistory)}
+              >
+                <History size={16} />
+                <span>{showHistory ? "Hide History" : "View Leave History"}</span>
+              </button>
+            </div>
+          </form>
 
           {/* Leave History Table */}
           {showHistory && (
-            <div className="driver-history-section" style={{ marginTop: "24px" }}>
-              <h3 style={{ fontSize: "1rem", fontWeight: "700", color: "#0f2744", marginBottom: "12px" }}>
+            <div className="driver-leave-history">
+              <h3 className="driver-leave-history-title">
                 My Leave History
               </h3>
               {driverLeaveRequests.length === 0 ? (
-                <p style={{ color: "#64748b", fontSize: "0.84rem" }}>No previous leave submissions recorded.</p>
+                <p className="driver-leave-history-empty">No previous leave submissions recorded.</p>
               ) : (
-                <div className="view-driver-table-container">
-                  <table className="view-driver-table">
+                <div className="driver-leave-table-container">
+                  <table className="driver-leave-table">
                     <thead>
                       <tr>
                         <th>Status</th>

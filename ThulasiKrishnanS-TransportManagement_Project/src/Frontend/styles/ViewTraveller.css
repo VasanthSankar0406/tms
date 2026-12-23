@@ -432,12 +432,127 @@
 }
 
 /* --------------------------------------------------------------------------
+   2b. DEPARTMENT CHIPS, UNALLOCATED QUICK FILTER & VIEW TOGGLE
+   -------------------------------------------------------------------------- */
+.traveller-chip-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin-bottom: 14px;
+}
+
+.traveller-dept-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.traveller-chip-bar-label {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #475569;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-right: 4px;
+}
+
+.traveller-chip-bar-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.traveller-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 12px;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #334155;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.traveller-filter-chip:hover:not(.active) {
+  border-color: #94a3b8;
+  color: #0f2744;
+  background: #f1f5f9;
+}
+
+.traveller-filter-chip.active {
+  background: #0f2744;
+  border-color: #0f2744;
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(15, 39, 68, 0.22);
+}
+
+.traveller-filter-chip.is-empty {
+  color: #94a3b8;
+  border-style: dashed;
+}
+
+.traveller-chip-unallocated:not(.active) {
+  border-color: #fca5a5;
+  color: #b91c1c;
+  background: #fff5f5;
+}
+
+.traveller-view-toggle {
+  display: inline-flex;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 3px;
+  gap: 3px;
+}
+
+.traveller-view-toggle button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #475569;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.traveller-view-toggle button:hover:not(.active) {
+  color: #0f2744;
+  background: rgba(255, 255, 255, 0.7);
+}
+
+.traveller-view-toggle button.active {
+  background: #0f2744;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(15, 39, 68, 0.2);
+}
+
+/* --------------------------------------------------------------------------
    3. COMPACT FILTERS IN A SINGLE HORIZONTAL ROW ON DESKTOP
    -------------------------------------------------------------------------- */
 .fleet-filter-toolbar {
   display: grid;
-  grid-template-columns: repeat(4, 1fr) auto;
-  gap: 12px;
+  grid-template-columns: repeat(5, 1fr) auto;
+  gap: 10px;
   background: #f8fafc;
   border: 1px solid #e2e8f0;
   padding: 14px 16px;
@@ -467,10 +582,10 @@
 .fleet-filter-select {
   height: 38px;
   width: 100%;
-  padding: 0 12px;
+  padding: 0 10px;
   border: 1.5px solid #cbd5e1;
   border-radius: 7px;
-  font-size: 0.84rem;
+  font-size: 0.82rem;
   font-weight: 600;
   color: #0f172a;
   background: #ffffff;
@@ -482,6 +597,13 @@
 .fleet-filter-select:focus {
   border-color: #2563eb;
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+
+.fleet-filter-select:disabled {
+  background: #f1f5f9;
+  color: #94a3b8;
+  cursor: not-allowed;
+  border-color: #e2e8f0;
 }
 
 .fleet-filter-actions-group {
@@ -525,6 +647,98 @@
 }
 
 
+
+/* --------------------------------------------------------------------------
+   4b. SUMMARY VIEW (year × department grid)
+   -------------------------------------------------------------------------- */
+.traveller-summary-note {
+  margin: 0 0 10px;
+  font-size: 0.8rem;
+  color: #64748b;
+}
+
+.traveller-summary-table th.summary-row-head-col,
+.traveller-summary-table th.summary-row-head {
+  text-align: left;
+  white-space: nowrap;
+}
+
+.traveller-summary-table tbody th.summary-row-head,
+.traveller-summary-table tfoot th.summary-row-head {
+  padding: 10px 14px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #0f2744;
+  background: #f8fafc;
+}
+
+.traveller-summary-table .summary-num-col {
+  text-align: center;
+}
+
+.traveller-summary-table tbody td.summary-num-col,
+.traveller-summary-table tfoot td.summary-num-col {
+  padding: 6px 8px;
+}
+
+.traveller-summary-table tfoot tr {
+  border-top: 2px solid #cbd5e1;
+  background: #f1f5f9;
+}
+
+.traveller-summary-table .summary-total-cell {
+  background: #f1f5f9;
+}
+
+.summary-cell-btn {
+  min-width: 44px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: #0f172a;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.summary-cell-btn:hover:not(:disabled) {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #0f2744;
+}
+
+.summary-cell-btn.is-zero {
+  color: #cbd5e1;
+  font-weight: 500;
+}
+
+.summary-cell-btn.selected {
+  background: #0f2744;
+  border-color: #0f2744;
+  color: #ffffff;
+}
+
+.summary-cell-btn:disabled {
+  cursor: default;
+}
+
+.summary-total-btn {
+  font-weight: 700;
+  color: #0f2744;
+}
+
+.summary-grand-total {
+  background: #0f2744;
+  color: #ffffff;
+}
+
+.summary-grand-total:hover:not(:disabled) {
+  background: #091f37;
+  color: #ffffff;
+}
 
 /* --------------------------------------------------------------------------
    5. TRAVELLER RECORDS TABLE
@@ -781,6 +995,49 @@
   padding: 40px 20px !important;
   color: #64748b;
   font-weight: 500;
+}
+
+.traveller-conflict-empty-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+}
+
+.traveller-conflict-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.empty-state-resolve-btn {
+  padding: 7px 14px;
+  border-radius: 6px;
+  border: 1px solid #0f2744;
+  background: #0f2744;
+  color: #ffffff;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.empty-state-resolve-btn:hover {
+  background: #193b63;
+}
+
+.empty-state-resolve-btn.secondary {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+
+.empty-state-resolve-btn.secondary:hover {
+  background: #dbeafe;
 }
 
 .empty-state-reset-btn {
@@ -1434,9 +1691,25 @@
 /* --------------------------------------------------------------------------
    RESPONSIVE DESIGN
    -------------------------------------------------------------------------- */
+@media (max-width: 1280px) {
+  .fleet-filter-toolbar {
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .fleet-filter-actions-group {
+    grid-column: 1 / -1;
+    justify-content: flex-end;
+  }
+}
+
 @media (max-width: 992px) {
   .fleet-filter-toolbar {
     grid-template-columns: repeat(2, 1fr);
+  }
+
+  .fleet-filter-actions-group {
+    grid-column: 1 / -1;
+    justify-content: flex-end;
   }
 
   .import-controls-grid {
@@ -1458,8 +1731,24 @@
     grid-template-columns: 1fr;
   }
 
+  .fleet-filter-actions-group {
+    grid-column: 1;
+    justify-content: stretch;
+  }
+
+  .fleet-btn-reset-filters {
+    width: 100%;
+    justify-content: center;
+  }
+
   .traveller-category-segmented-control {
     flex-direction: column;
+  }
+
+  .traveller-chip-bar-right {
+    margin-left: 0;
+    width: 100%;
+    justify-content: space-between;
   }
 
   .category-segment-tab {

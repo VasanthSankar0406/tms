@@ -1,0 +1,102 @@
+/* ==========================================================================
+   APP LAYOUT SHELL
+   Fixed full-height sidebar + one scrolling main area.
+   The window itself never scrolls (see index.css: html, body, #root).
+   ========================================================================== */
+
+.app-layout {
+  display: flex;
+  width: 100%;
+  height: 100vh;
+  overflow: hidden;
+  background: #f1f5f9;
+}
+
+/* ---------- Sidebar: full height, never moves, keeps its width ---------- */
+.app-sidebar {
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+  height: 100vh;
+  background: #081526; /* navy fills the full height to the bottom */
+  z-index: 40;
+}
+
+/* Both sidebar columns stretch to the full sidebar height.
+   Each one scrolls on its own if its menu is taller than the screen. */
+.app-sidebar .vscode-activity-bar,
+.app-sidebar .vscode-secondary-panel {
+  height: 100%;
+}
+
+/* ---------- Main area: the ONLY scrolling region ---------- */
+.app-main {
+  flex: 1;
+  min-width: 0;
+  height: 100vh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  background: #f1f5f9;
+}
+
+/* Emergency banner + header stay together at the top of the scrolling area */
+.app-main-top {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  flex-shrink: 0;
+}
+
+.app-main-top > .home-header {
+  position: relative;
+}
+
+/* Page content grows with its content; .app-main scrolls when it overflows */
+.app-main > .content-area {
+  flex: 1 0 auto;
+}
+
+/* Live map: fill exactly the remaining height under the header, no scroll */
+.app-main > .content-area.live-tracking-mode {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ---------- Slim, rounded scrollbar for the main area ---------- */
+.app-main {
+  scrollbar-width: thin; /* Firefox */
+  scrollbar-color: #94a3b8 transparent;
+}
+
+.app-main::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.app-main::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.app-main::-webkit-scrollbar-thumb {
+  background: #94a3b8;
+  border-radius: 999px;
+  border: 2px solid #f1f5f9;
+}
+
+.app-main::-webkit-scrollbar-thumb:hover {
+  background: #64748b;
+}
+
+/* ---------- Small screens: submenu panel slides over content ---------- */
+@media (max-width: 900px) {
+  .app-sidebar .vscode-secondary-panel {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 56px; /* right of the activity bar */
+    z-index: 50;
+  }
+}

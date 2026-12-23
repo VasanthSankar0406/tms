@@ -1,5 +1,5 @@
 import React from "react";
-import { BrowserRouter as Router, Routes, Route } from "react-router-dom";
+import { BrowserRouter as Router, Routes, Route, Navigate } from "react-router-dom";
 import Login from "./Frontend/pages/Login";
 import ViewStage from "./Frontend/pages/StageMaster/ViewStage";
 import ViewRoute from "./Frontend/pages/RouteMaster/ViewRoute";
@@ -12,10 +12,13 @@ import ViewInsurance from "./Frontend/pages/VehicleMaster/InsuranceDetails/ViewI
 import ViewFC from "./Frontend/pages/VehicleMaster/FCDetails/ViewFC";
 import ViewCost from "./Frontend/pages/CostMaster/ViewCost";
 import Home from "./Frontend/pages/Home";
+import DriverLayout from "./Frontend/components/DriverLayout";
+import AppLayout from "./Frontend/components/AppLayout";
+import ScrollPage from "./Frontend/components/ScrollPage";
+import RequireRole from "./Frontend/components/RequireRole";
 import DriverProfile from "./Frontend/pages/DriverProfile";
 import Dashboard from "./Frontend/pages/Dashboard";
 import DriverDashboard from "./Frontend/pages/DriverDashboard";
-import EditDriverProfile from "./Frontend/pages/EditDriverProfile";
 import LeaveRequest from "./Frontend/pages/LeaveRequest";
 import DriverQuery from "./Frontend/pages/DriverAllotment/DriverQuery";
 import BusLocation from "./Frontend/pages/BusLocation";
@@ -32,6 +35,11 @@ import BusFeesManagement from "./Frontend/pages/BusFeesManagement";
 import BusPendingFeesList from "./Frontend/pages/BusPendingFeesList";
 import BusSeatingAllocation from "./Frontend/pages/BusSeatingAllocation";
 import BusWashingSchedule from "./Frontend/pages/BusWashingSchedule";
+import EmergencyLogs from "./Frontend/pages/EmergencyLogs";
+import DriverEmergency from "./Frontend/pages/DriverEmergency";
+import DriverPrivacy from "./Frontend/pages/DriverPrivacy";
+import PrivacyCenter from "./Frontend/pages/PrivacyCenter";
+import InternshipPlacement from "./Frontend/pages/InternshipPlacement";
 import BackgroundSlideshow from "./Frontend/components/BackgroundSlideshow";
 
 const App = () => {
@@ -39,25 +47,35 @@ const App = () => {
     <Router>
       <BackgroundSlideshow />
       <Routes>
-        <Route path="/" element={<Login />} />
-        <Route path="/login" element={<Login />} />
-        <Route path="/dashboard" element={<Dashboard />} />
-        <Route path="/driver-dashboard" element={<DriverDashboard />} />
-        <Route path="/driver-profile" element={<DriverProfile />} />
-        <Route path="/edit-driver-profile" element={<EditDriverProfile />} />
-        <Route path="/driver-attendance" element={<DriverAttendance />} />
-        <Route path="/leave-request" element={<LeaveRequest />} />
-        <Route path="/driver-query" element={<DriverQuery />} />
-        <Route path="/driver-app" element={<DriverApp />} />
+        {/* Pages WITHOUT the admin sidebar: they scroll inside <ScrollPage /> */}
+        <Route element={<ScrollPage />}>
+          <Route path="/" element={<Login />} />
+          <Route path="/login" element={<Login />} />
+          <Route path="/dashboard" element={<RequireRole role="admin"><Dashboard /></RequireRole>} />
 
-        {/* Direct routes */}
-        <Route path="/bus-fees" element={<BusFeesManagement />} />
-        <Route path="/bus-pending-fees" element={<BusPendingFeesList />} />
-        <Route path="/bus-seating" element={<BusSeatingAllocation />} />
-        <Route path="/bus-washing" element={<BusWashingSchedule />} />
+          {/* Driver Portal Shared Layout Routes */}
+          <Route element={<RequireRole role="driver"><DriverLayout /></RequireRole>}>
+            <Route path="/driver-dashboard" element={<DriverDashboard />} />
+            <Route path="/driver-profile" element={<DriverProfile />} />
+            <Route path="/edit-driver-profile" element={<Navigate to="/driver-profile" state={{ openEditModal: true }} replace />} />
+            <Route path="/driver-attendance" element={<DriverAttendance />} />
+            <Route path="/leave-request" element={<LeaveRequest />} />
+            <Route path="/driver-query" element={<DriverQuery />} />
+            <Route path="/driver-app" element={<DriverApp />} />
+            <Route path="/driver-emergency" element={<DriverEmergency />} />
+            <Route path="/driver-privacy" element={<DriverPrivacy />} />
+          </Route>
+        </Route>
 
-        {/* The Home route wrapper */}
-        <Route path="/home" element={<Home />}>
+        {/* Old direct routes now open inside the admin layout */}
+        <Route path="/bus-fees" element={<Navigate to="/home/bus-fees" replace />} />
+        <Route path="/bus-pending-fees" element={<Navigate to="/home/bus-pending-fees" replace />} />
+        <Route path="/bus-seating" element={<Navigate to="/home/bus-seating" replace />} />
+        <Route path="/bus-washing" element={<Navigate to="/home/bus-washing" replace />} />
+
+        {/* Admin pages: shared layout with fixed sidebar + scrolling main area */}
+        <Route path="/home" element={<RequireRole role="admin"><AppLayout /></RequireRole>}>
+          <Route index element={<Home />} />
           <Route path="viewtraveller" element={<ViewTraveller />} />
           <Route path="addtraveller" element={<AddTraveller />} />
           <Route path="viewdriver" element={<ViewDriver />} />
@@ -73,6 +91,7 @@ const App = () => {
           <Route path="viewstage" element={<ViewStage />} />
           <Route path="addstage" element={<ViewStage />} />
           <Route path="student-attendance" element={<StudentAttendance />} />
+          <Route path="internship-placement" element={<InternshipPlacement />} />
           <Route path="cost" element={<ViewCost />} />
           <Route path="costmaster" element={<ViewCost />} />
           <Route path="cost-details" element={<ViewCost />} />
@@ -110,6 +129,9 @@ const App = () => {
           <Route path="breakdown" element={<BreakdownReplacement />} />
           <Route path="complaints" element={<ComplaintManagement />} />
           <Route path="centralized-dashboard" element={<CentralizedDashboard />} />
+          <Route path="emergency-logs" element={<EmergencyLogs />} />
+          <Route path="privacy" element={<PrivacyCenter />} />
+          <Route path="emergency-route-requests" element={<Navigate to="/home/emergency-logs" replace />} />
         </Route>
       </Routes>
     </Router>

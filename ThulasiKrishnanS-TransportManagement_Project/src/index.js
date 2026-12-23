@@ -2,7 +2,12 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import './index.css';
 import App from './App';
+import { installAuthInterceptors } from './Frontend/auth';
+
 import reportWebVitals from './reportWebVitals';
+
+// Attach the login token to every API request (the backend rejects requests without it)
+installAuthInterceptors();
 
 const root = ReactDOM.createRoot(document.getElementById('root'));
 root.render(

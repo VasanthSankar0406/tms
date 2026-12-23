@@ -721,14 +721,14 @@ router.get('/api/driver/:id', (req, res) => {
 // Update driver profile endpoint
 router.put('/api/driver/:vehicleid', upload.single('photo'), (req, res) => {
     const { vehicleid } = req.params;
-    const { staffname, doorno, streetname, city, pincode, state, mobileno } = req.body;
+    const { staffname, doorno, streetname, city, pincode, state, mobileno, email } = req.body;
     const photo = req.file ? req.file.buffer : null;
 
     // Input validation
-    if (!staffname || !doorno || !streetname || !city || !pincode || !state || !mobileno) {
+    if (!staffname || !mobileno) {
         return res.status(400).json({
             success: false,
-            message: 'All fields except photo are required'
+            message: 'Staff Name and Mobile Number are required'
         });
     }
 
@@ -737,12 +737,12 @@ router.put('/api/driver/:vehicleid', upload.single('photo'), (req, res) => {
 
     if (photo) {
         // Update with photo
-        query = 'UPDATE driver SET staffname = ?, doorno = ?, streetname = ?, city = ?, state = ?, pincode = ?, mobileno = ?, photo = ? WHERE vehicleid = ?';
-        params = [staffname, doorno, streetname, city, state, pincode, mobileno, photo, vehicleid];
+        query = 'UPDATE driver SET staffname = ?, doorno = ?, streetname = ?, city = ?, state = ?, pincode = ?, mobileno = ?, email = ?, photo = ? WHERE vehicleid = ?';
+        params = [staffname, doorno || '', streetname || '', city || '', state || '', pincode || '', mobileno, email || null, photo, vehicleid];
     } else {
         // Update without photo
-        query = 'UPDATE driver SET staffname = ?, doorno = ?, streetname = ?, city = ?, state = ?, pincode = ?, mobileno = ? WHERE vehicleid = ?';
-        params = [staffname, doorno, streetname, city, state, pincode, mobileno, vehicleid];
+        query = 'UPDATE driver SET staffname = ?, doorno = ?, streetname = ?, city = ?, state = ?, pincode = ?, mobileno = ?, email = ? WHERE vehicleid = ?';
+        params = [staffname, doorno || '', streetname || '', city || '', state || '', pincode || '', mobileno, email || null, vehicleid];
     }
 
     connection.query(query, params, (err, results) => {
@@ -998,7 +998,7 @@ router.put('/updateDriver/:staffcode', upload.single('photo'), (req, res) => {
     console.log('Update Driver Params:', req.params);
     console.log('Update Driver Body:', req.body);
     const { staffcode } = req.params;
-    const { staffname, vehicleid, doorno, streetname, city, state, pincode, mobileno, email, driver_type } = req.body;
+    const { staffname, vehicleid, routeid, doorno, streetname, city, state, pincode, mobileno, email, driver_type } = req.body;
     const photo = req.file ? req.file.buffer : null;
     const type = String(driver_type || 'permanent').toLowerCase();
 
@@ -1067,6 +1067,9 @@ router.put('/updateDriver/:staffcode', upload.single('photo'), (req, res) => {
         }
 
         if (results.affectedRows === 0) {
+            if (type === 'permanent' && vehicleid && routeid) {
+                connection.query('UPDATE vehicle SET routeid = ? WHERE vehicleid = ?', [routeid, vehicleid], () => {});
+            }
             return connection.query('SELECT staffcode FROM driver WHERE staffcode = ? LIMIT 1', [staffcode], (lookupErr, rows) => {
                 if (lookupErr) {
                     console.error('Driver update verification error:', lookupErr);
@@ -1075,6 +1078,10 @@ router.put('/updateDriver/:staffcode', upload.single('photo'), (req, res) => {
                 if (!rows.length) return res.status(404).json({ success: false, message: 'Driver not found' });
                 return res.json({ success: true, message: 'Driver details are already up to date' });
             });
+        }
+
+        if (type === 'permanent' && vehicleid && routeid) {
+            connection.query('UPDATE vehicle SET routeid = ? WHERE vehicleid = ?', [routeid, vehicleid], () => {});
         }
 
         return res.json({ success: true, message: 'Driver updated successfully' });
@@ -1491,8 +1498,110 @@ router.get('/getStagesByRouteId', (req, res) => {
     });
 });
 
+router.get('/getDepartments', (req, res) => {
+    const connection = req.app.locals.connection;
+    const query = `
+        SELECT DISTINCT TRIM(branch) AS department
+        FROM traveller
+        WHERE branch IS NOT NULL AND TRIM(branch) <> ''
+        ORDER BY department ASC
+    `;
+    connection.query(query, (err, results) => {
+        if (err) {
+            console.error('Error fetching departments:', err);
+            return res.status(500).json({ success: false, message: 'Database error' });
+        }
+        const departments = results.map((r) => r.department).filter(Boolean);
+        return res.json(departments);
+    });
+});
+
+router.get('/getAcademicYears', (req, res) => {
+    const connection = req.app.locals.connection;
+    const query = `
+        SELECT DISTINCT TRIM(year) AS year
+        FROM traveller
+        WHERE year IS NOT NULL AND TRIM(year) <> '' AND LOWER(COALESCE(role, '')) <> 'staff'
+        ORDER BY year ASC
+    `;
+    connection.query(query, (err, results) => {
+        if (err) {
+            console.error('Error fetching academic years:', err);
+            return res.status(500).json({ success: false, message: 'Database error' });
+        }
+        const years = results.map((r) => r.year).filter(Boolean);
+        return res.json(years);
+    });
+});
+
 router.get('/getTraveller', (req, res) => {
     const connection = req.app.locals.connection;
+    const {
+        department,
+        branch,
+        year,
+        academicYear,
+        academic_year,
+        role,
+        passengerType,
+        passenger_type,
+        routeid,
+        city,
+        stage,
+        rollno
+    } = req.query;
+
+    const conditions = [];
+    const params = [];
+
+    const pType = passengerType || passenger_type || role;
+    if (pType && pType !== 'all') {
+        const normPType = String(pType).trim().toLowerCase();
+        if (normPType === 'student') {
+            conditions.push(`(LOWER(TRIM(COALESCE(t.role, ''))) = 'student' OR LOWER(COALESCE(t.role, '')) <> 'staff')`);
+        } else if (normPType === 'staff') {
+            conditions.push(`(LOWER(TRIM(COALESCE(t.role, ''))) = 'staff' OR (t.stafftype IS NOT NULL AND TRIM(t.stafftype) <> ''))`);
+        } else {
+            conditions.push(`LOWER(TRIM(t.role)) = LOWER(TRIM(?))`);
+            params.push(pType);
+        }
+    }
+
+    const deptVal = department || branch;
+    if (deptVal && deptVal !== 'all') {
+        conditions.push(`(UPPER(TRIM(t.branch)) = UPPER(TRIM(?)))`);
+        params.push(deptVal);
+    }
+
+    const yearVal = year || academicYear || academic_year;
+    if (yearVal && yearVal !== 'all') {
+        conditions.push(`(t.year = ? OR t.year LIKE ? OR LOWER(t.year) = LOWER(?))`);
+        params.push(yearVal, `%${yearVal}%`, yearVal);
+        conditions.push(`LOWER(COALESCE(t.role, '')) <> 'staff'`);
+    }
+
+    if (routeid && routeid !== 'all') {
+        conditions.push(`TRIM(t.routeid) = TRIM(?)`);
+        params.push(routeid);
+    }
+
+    if (city && city !== 'all') {
+        conditions.push(`(LOWER(TRIM(t.city)) = LOWER(TRIM(?)) OR LOWER(TRIM(t.place)) = LOWER(TRIM(?)) OR LOWER(TRIM(r.city)) = LOWER(TRIM(?)))`);
+        params.push(city, city, city);
+    }
+
+    if (stage && stage !== 'all') {
+        conditions.push(`(LOWER(TRIM(t.stage_name)) = LOWER(TRIM(?)) OR LOWER(TRIM(t.point)) = LOWER(TRIM(?)))`);
+        params.push(stage, stage);
+    }
+
+    if (rollno && rollno !== 'all') {
+        conditions.push(`LOWER(TRIM(t.rollno)) = LOWER(TRIM(?))`);
+        params.push(rollno);
+    }
+
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+
     const query = `
         SELECT
             t.*,
@@ -1514,10 +1623,11 @@ router.get('/getTraveller', (req, res) => {
             WHERE v.routeid IS NOT NULL AND v.routeid <> ''
             GROUP BY v.routeid
         ) AS vehicle_map ON t.routeid = vehicle_map.routeid
+        ${whereClause}
         ORDER BY t.name ASC
     `;
 
-    connection.query(query, (err, results) => {
+    connection.query(query, params, (err, results) => {
         if (err) {
             console.error('Database error:', err);
             return res.status(500).json({

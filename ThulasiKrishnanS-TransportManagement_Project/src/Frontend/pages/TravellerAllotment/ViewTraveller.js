@@ -22,9 +22,12 @@ import {
   Download,
   Loader2,
   Check,
-  Lock
+  Lock,
+  List,
+  LayoutGrid
 } from "lucide-react";
 import "../../styles/ViewTraveller.css";
+import "../../styles/InternshipPlacement.css";
 import { exportToExcel, exportTravellersToPDF } from "../ReportGenerator";
 import { API_URL } from "../../config";
 
@@ -97,6 +100,13 @@ const yearLevel = (value) => {
   return aliases[embedded[1]] || "";
 };
 
+const isStaffMember = (t) => {
+  if (!t) return false;
+  const role = String(t.role || "").trim().toLowerCase();
+  const stafftype = String(t.stafftype || "").trim().toLowerCase();
+  return role === "staff" || stafftype.length > 0;
+};
+
 const getCell = (row, aliases) => {
   const cells = new Map(
     Object.entries(row || {}).map(([key, value]) => [normalizeKey(key), value])
@@ -110,23 +120,118 @@ const getCell = (row, aliases) => {
   return "";
 };
 
+// ---------------------------------------------------------------------------
+// Filter helpers (shared by the table, dependent dropdowns, counts & summary)
+// ---------------------------------------------------------------------------
+const NO_DEPT = "__none__";
+const deptValueOf = (t) =>
+  String(t.branch || t.department || "").trim().toUpperCase() || NO_DEPT;
+const deptLabel = (key) => (key === NO_DEPT ? "No Dept" : key);
+const cityOf = (t) => String(t.city || t.place || "").trim();
+const stageOf = (t) => String(t.stage_name || t.stage || t.point || "").trim();
+const routeOf = (t) => String(t.routeid ?? "").trim();
+// "Unallocated" = no route OR no bus assigned
+const isUnallocated = (t) => !routeOf(t) || !String(t.busno ?? "").trim();
+const fileSlug = (value) => String(value || "").replace(/[^A-Za-z0-9]+/g, "");
+
+/**
+ * True when traveller `t` passes every active filter in `f`.
+ * Filters named in `skip` are ignored — used to compute faceted counts and
+ * dependent dropdown options (e.g. route options ignore the route filter).
+ */
+const matchesFilters = (t, f, skip = []) => {
+  const use = (key) => !skip.includes(key);
+  const isStaff = isStaffMember(t);
+
+  // Year tabs apply to students only; Staff Members tab shows staff only
+  if (use("category") && f.category !== "all") {
+    if (f.category === "staff") {
+      if (!isStaff) return false;
+    } else if (isStaff || yearLevel(t.year) !== f.category) {
+      return false;
+    }
+  }
+
+  if (use("passengerType")) {
+    if (f.passengerType === "Student" && isStaff) return false;
+    if (f.passengerType === "Staff" && !isStaff) return false;
+  }
+
+  if (use("department") && f.department && deptValueOf(t) !== f.department) return false;
+
+  if (
+    use("rollNumber") &&
+    f.rollNumber &&
+    String(t.rollno ?? "").trim().toLowerCase() !== f.rollNumber.trim().toLowerCase()
+  ) {
+    return false;
+  }
+
+  if (use("routeId") && f.routeId && routeOf(t).toLowerCase() !== f.routeId.trim().toLowerCase()) {
+    return false;
+  }
+
+  if (use("city") && f.city && cityOf(t).toLowerCase() !== f.city.trim().toLowerCase()) {
+    return false;
+  }
+
+  if (use("stage") && f.stage && stageOf(t).toLowerCase() !== f.stage.trim().toLowerCase()) {
+    return false;
+  }
+
+  if (use("unallocatedOnly") && f.unallocatedOnly && !isUnallocated(t)) return false;
+
+  return true;
+};
+
+/**
+ * Distinct dropdown options with counts, built from a (faceted) pool.
+ * The currently selected value is always kept so the <select> never loses it.
+ */
+const buildOptions = (pool, getValue, selected) => {
+  const map = new Map();
+  pool.forEach((t) => {
+    const value = getValue(t);
+    if (!value) return;
+    const key = value.toLowerCase();
+    const entry = map.get(key);
+    if (entry) entry.count += 1;
+    else map.set(key, { value, count: 1 });
+  });
+  if (selected) {
+    const key = selected.toLowerCase();
+    if (map.has(key)) map.get(key).value = selected;
+    else map.set(key, { value: selected, count: 0 });
+  }
+  return Array.from(map.values()).sort((a, b) =>
+    a.value.localeCompare(b.value, undefined, { numeric: true, sensitivity: "base" })
+  );
+};
+
 const ViewTraveller = ({ initialOpenAdd = false }) => {
   const navigate = useNavigate();
   const location = useLocation();
 
   // Master Data
   const [travellers, setTravellers] = useState([]);
-  const [stageList, setStageList] = useState([]);
   const [routeList, setRouteList] = useState([]);
+  // Students away today (Internship & Placement page), keyed by lower-case roll no
+  const [awayByRoll, setAwayByRoll] = useState(new Map());
   const [loading, setLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   // Live filter states (no search button)
   const [selectedCategory, setSelectedCategory] = useState("all");
+  const [passengerType, setPassengerType] = useState("");
+  const [department, setDepartment] = useState("");
   const [rollNumber, setRollNumber] = useState("");
   const [routeId, setRouteId] = useState("");
   const [city, setCity] = useState("");
   const [stage, setStage] = useState("");
+  const [unallocatedOnly, setUnallocatedOnly] = useState(false);
+
+  // "table" = traveller records, "summary" = year × department count grid
+  const [viewMode, setViewMode] = useState("table");
 
   // Pagination state (5 rows per page matching other master pages)
   const [currentPage, setCurrentPage] = useState(1);
@@ -212,76 +317,79 @@ const ViewTraveller = ({ initialOpenAdd = false }) => {
     }
   };
 
-  // Fetch routes and stages for dropdowns
+  // Fetch routes for dropdowns (stage filter options come from traveller records)
   const fetchStagesAndRoutes = async () => {
     try {
-      const [stageRes, routeRes] = await Promise.all([
-        axios.get(`${API_URL}/getStage`).catch(() => ({ data: [] })),
-        axios.get(`${API_URL}/getRoute`).catch(() => ({ data: [] }))
-      ]);
-      if (Array.isArray(stageRes.data)) setStageList(stageRes.data);
+      const routeRes = await axios.get(`${API_URL}/getRoute`).catch(() => ({ data: [] }));
       if (Array.isArray(routeRes.data)) setRouteList(routeRes.data);
     } catch (error) {
       console.error("Error loading master data:", error);
     }
   };
 
+  // Students currently away on internship / placement (for the name badge)
+  const fetchAwayStudents = async () => {
+    try {
+      const { data } = await axios.get(`${API_URL}/api/internships/active`);
+      const list = Array.isArray(data?.entries) ? data.entries : [];
+      setAwayByRoll(new Map(list.map((e) => [String(e.rollno).trim().toLowerCase(), e])));
+    } catch (error) {
+      console.error("Could not load internship / placement status:", error);
+    }
+  };
+
   useEffect(() => {
     fetchTravellers();
     fetchStagesAndRoutes();
+    fetchAwayStudents();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Live filter computation with AND logic
-  const filteredData = useMemo(() => {
-    return travellers.filter((traveller) => {
-      const roleNorm = normalize(traveller.role);
-      const yearNorm = yearLevel(traveller.year);
+  // All active filters in one object so the same predicate drives the table,
+  // the dependent dropdowns, every live count and the summary grid.
+  const filters = useMemo(
+    () => ({
+      category: selectedCategory,
+      passengerType,
+      department,
+      rollNumber,
+      routeId,
+      city,
+      stage,
+      unallocatedOnly
+    }),
+    [selectedCategory, passengerType, department, rollNumber, routeId, city, stage, unallocatedOnly]
+  );
 
-      // Category Segmented Tabs
-      if (selectedCategory === "staff") {
-        if (roleNorm !== "staff" && yearNorm !== "staff") return false;
-      } else if (selectedCategory !== "all") {
-        if (roleNorm === "staff") return false;
-        if (yearNorm !== selectedCategory) return false;
-      }
+  // Rows shown in the table and exported to Excel / PDF
+  const filteredData = useMemo(
+    () => travellers.filter((t) => matchesFilters(t, filters)),
+    [travellers, filters]
+  );
 
-      // Roll Number / Staff ID Filter
-      if (rollNumber && String(traveller.rollno).trim().toLowerCase() !== rollNumber.trim().toLowerCase()) {
-        return false;
-      }
-
-      // Route ID Filter
-      if (routeId && String(traveller.routeid).trim().toLowerCase() !== routeId.trim().toLowerCase()) {
-        return false;
-      }
-
-      // City Filter
-      if (city) {
-        const travellerCity = traveller.city || traveller.place || "";
-        if (travellerCity.trim().toLowerCase() !== city.trim().toLowerCase()) {
-          return false;
-        }
-      }
-
-      // Boarding Stage Filter
-      if (stage) {
-        const travellerStage = traveller.stage_name || traveller.stage || traveller.point || "";
-        if (travellerStage.trim().toLowerCase() !== stage.trim().toLowerCase()) {
-          return false;
-        }
-      }
-
-      return true;
-    });
-  }, [travellers, selectedCategory, rollNumber, routeId, city, stage]);
+  // Faceted pools: travellers matching every filter EXCEPT the named one(s).
+  // Each control's options/counts come from its own pool, so all filters
+  // narrow each other without a control hiding its own alternatives.
+  const pools = useMemo(() => {
+    const excluding = (...skip) => travellers.filter((t) => matchesFilters(t, filters, skip));
+    return {
+      category: excluding("category"),
+      department: excluding("department"),
+      unallocated: excluding("unallocatedOnly"),
+      rollNumber: excluding("rollNumber"),
+      routeId: excluding("routeId"),
+      city: excluding("city"),
+      stage: excluding("stage"),
+      summary: excluding("category", "department")
+    };
+  }, [travellers, filters]);
 
   // Reset to page 1 whenever any filter changes
   useEffect(() => {
     setCurrentPage(1);
-  }, [selectedCategory, rollNumber, routeId, city, stage, itemsPerPage]);
+  }, [filters, itemsPerPage]);
 
-  // Distinct filter options
+  // Master route list (used by the Add/Edit modal and import review — NOT filtered)
   const routeOptions = useMemo(() => {
     const map = new Map();
     routeList.forEach((r) => {
@@ -307,32 +415,155 @@ const ViewTraveller = ({ initialOpenAdd = false }) => {
     });
   }, [travellers, routeList]);
 
-  const rollNumberOptions = useMemo(() => {
-    return [...new Set(travellers.map((t) => t.rollno).filter(Boolean))].sort();
-  }, [travellers]);
-
+  // Master city list (used by the Add/Edit modal — NOT filtered)
   const cityOptions = useMemo(() => {
     const cities = travellers.map((t) => t.city || t.place).filter(Boolean);
     return [...new Set(cities)].sort();
   }, [travellers]);
 
-  const stageOptions = useMemo(() => {
-    const fromTravellers = travellers.map((t) => t.stage_name || t.stage || t.point).filter(Boolean);
-    const fromStageMaster = stageList.map((s) => s.stagename).filter(Boolean);
-    return [...new Set([...fromTravellers, ...fromStageMaster])].sort();
-  }, [travellers, stageList]);
+  // ---- Dependent filter dropdown options (with live counts) ----
+  const routeNameById = useMemo(
+    () => new Map(routeOptions.map((r) => [r.routeid.toLowerCase(), r.routename])),
+    [routeOptions]
+  );
+  const filterRouteOptions = useMemo(
+    () => buildOptions(pools.routeId, routeOf, routeId),
+    [pools.routeId, routeId]
+  );
+  const filterCityOptions = useMemo(
+    () => buildOptions(pools.city, cityOf, city),
+    [pools.city, city]
+  );
+  const filterStageOptions = useMemo(
+    () => buildOptions(pools.stage, stageOf, stage),
+    [pools.stage, stage]
+  );
+  const filterRollOptions = useMemo(
+    () => buildOptions(pools.rollNumber, (t) => String(t.rollno ?? "").trim(), rollNumber),
+    [pools.rollNumber, rollNumber]
+  );
+
+  // ---- Live counts ----
+  const categoryCounts = useMemo(() => {
+    const counts = { all: pools.category.length, "1styear": 0, "2ndyear": 0, "3rdyear": 0, "4thyear": 0, staff: 0 };
+    pools.category.forEach((t) => {
+      if (isStaffMember(t)) {
+        counts.staff += 1;
+      } else {
+        const level = yearLevel(t.year);
+        if (level) counts[level] += 1;
+      }
+    });
+    return counts;
+  }, [pools.category]);
+
+  // Department chips: every department present in the traveller records
+  const departmentKeys = useMemo(() => {
+    const keys = new Set(travellers.map(deptValueOf));
+    const hasNone = keys.delete(NO_DEPT);
+    const sorted = Array.from(keys).sort();
+    if (hasNone) sorted.push(NO_DEPT);
+    return sorted;
+  }, [travellers]);
+
+  const departmentCounts = useMemo(() => {
+    const counts = new Map();
+    pools.department.forEach((t) => {
+      const key = deptValueOf(t);
+      counts.set(key, (counts.get(key) || 0) + 1);
+    });
+    return counts;
+  }, [pools.department]);
+
+  const unallocatedCount = useMemo(
+    () => pools.unallocated.filter(isUnallocated).length,
+    [pools.unallocated]
+  );
+
+  // Summary grid: rows = years + staff, columns = departments
+  const summary = useMemo(() => {
+    const cells = {};
+    const rowTotals = {};
+    const colTotals = {};
+    pools.summary.forEach((t) => {
+      const row = isStaffMember(t) ? "staff" : yearLevel(t.year) || "unknown";
+      const col = deptValueOf(t);
+      cells[row] = cells[row] || {};
+      cells[row][col] = (cells[row][col] || 0) + 1;
+      rowTotals[row] = (rowTotals[row] || 0) + 1;
+      colTotals[col] = (colTotals[col] || 0) + 1;
+    });
+    const rows = yearCategories.filter((c) => c.value !== "all");
+    if (rowTotals.unknown) rows.push({ value: "unknown", label: "Year Not Set" });
+    return { rows, cells, rowTotals, colTotals, grandTotal: pools.summary.length };
+  }, [pools.summary]);
 
   const hasActiveFilters = Boolean(
-    selectedCategory !== "all" || rollNumber || routeId || city || stage
+    selectedCategory !== "all" ||
+      department ||
+      unallocatedOnly ||
+      passengerType ||
+      rollNumber ||
+      routeId ||
+      city ||
+      stage
   );
 
   const handleResetFilters = () => {
     setSelectedCategory("all");
+    setDepartment("");
+    setUnallocatedOnly(false);
+    setPassengerType("");
     setRollNumber("");
     setRouteId("");
     setCity("");
     setStage("");
   };
+
+  // Summary cell click → Table view filtered to that year + department
+  const openSummarySelection = (category, dept) => {
+    setSelectedCategory(category);
+    setDepartment(dept);
+    setViewMode("table");
+  };
+
+  // Conflict state between Passenger Type dropdown and Category tab
+  const isConflictStudentOnStaffTab = passengerType === "Student" && selectedCategory === "staff";
+  const isConflictStaffOnYearTab =
+    passengerType === "Staff" && ["1styear", "2ndyear", "3rdyear", "4thyear"].includes(selectedCategory);
+  const isFilterConflict = isConflictStudentOnStaffTab || isConflictStaffOnYearTab;
+
+  const activeCategoryLabel = useMemo(() => {
+    const found = yearCategories.find((c) => c.value === selectedCategory);
+    return found ? found.label : selectedCategory;
+  }, [selectedCategory]);
+
+  // Column layout: "all" shows Year / Type, a year tab hides it,
+  // Staff Members tab swaps student info for staff-relevant fields.
+  const tableMode =
+    selectedCategory === "staff" ? "staff" : selectedCategory === "all" ? "all" : "year";
+  const tableColumnCount = tableMode === "staff" ? 12 : tableMode === "year" ? 10 : 11;
+
+  // Human-readable list of active filters (used for export file name & PDF subtitle)
+  const activeFilterLabels = useMemo(() => {
+    const labels = [];
+    if (selectedCategory === "staff") labels.push("Staff");
+    else if (selectedCategory !== "all") labels.push(activeCategoryLabel);
+    if (department) labels.push(deptLabel(department));
+    if (passengerType) labels.push(passengerType);
+    if (routeId) labels.push(`Route ${routeId}`);
+    if (city) labels.push(city);
+    if (stage) labels.push(stage);
+    if (rollNumber) labels.push(rollNumber);
+    if (unallocatedOnly) labels.push("Unallocated");
+    return labels;
+  }, [selectedCategory, activeCategoryLabel, department, passengerType, routeId, city, stage, rollNumber, unallocatedOnly]);
+
+  // e.g. Travellers_3rdYear_CSE  /  Travellers_Staff_ECE_Unallocated  /  Travellers_All
+  const exportFileName = useMemo(() => {
+    const parts = activeFilterLabels.map(fileSlug).filter(Boolean);
+    return ["Travellers", ...(parts.length ? parts : ["All"])].join("_");
+  }, [activeFilterLabels]);
 
   // Pagination calculation
   const totalPages = Math.max(1, Math.ceil(filteredData.length / itemsPerPage));
@@ -510,29 +741,39 @@ const ViewTraveller = ({ initialOpenAdd = false }) => {
     }
   };
 
-  // Excel Export Handler
+  // Excel Export Handler — exports only the currently filtered rows,
+  // with the same columns the table shows for the active tab
   const handleExportExcel = () => {
     if (!filteredData.length) return;
-    const excelRows = filteredData.map((t, idx) => ({
-      "S.No": idx + 1,
-      "Name": t.name || "",
-      "Roll No / Staff ID": t.rollno || "",
-      "Role": t.role || "Student",
-      "Branch": t.branch || "",
-      "Year / Type": t.year || t.stafftype || "",
-      "City": t.city || t.place || "",
-      "Boarding Stage": t.stage_name || t.stage || t.point || "",
-      "Route ID": t.routeid || "",
-      "Assigned Bus": t.busno || "Not allocated",
-      "Phone": t.phoneno || ""
-    }));
-    exportToExcel(excelRows, "Travellers_List_Report");
+    const excelRows = filteredData.map((t, idx) => {
+      const row = {
+        "S.No": idx + 1,
+        "Name": t.name || "",
+        [tableMode === "staff" ? "Staff ID" : "Roll No / Staff ID"]: t.rollno || "",
+        "Role": t.role || (tableMode === "staff" ? "Staff" : "Student"),
+        [tableMode === "staff" ? "Department" : "Branch"]: t.branch || t.department || ""
+      };
+      if (tableMode === "all") row["Year / Type"] = t.year || t.stafftype || "";
+      if (tableMode === "staff") row["Staff Type"] = t.stafftype || "";
+      return {
+        ...row,
+        "City": cityOf(t),
+        "Boarding Stage": stageOf(t),
+        "Route ID": t.routeid || "",
+        "Assigned Bus": t.busno || "Not allocated",
+        "Phone": t.phoneno || ""
+      };
+    });
+    exportToExcel(excelRows, exportFileName);
   };
 
-  // PDF Export Handler
+  // PDF Export Handler — exports only the currently filtered rows
   const handleExportPDF = () => {
     if (!filteredData.length) return;
-    exportTravellersToPDF(filteredData, "Travellers_List_Report");
+    exportTravellersToPDF(filteredData, exportFileName, {
+      mode: tableMode,
+      subtitle: `Filters: ${activeFilterLabels.length ? activeFilterLabels.join(" | ") : "None (all travellers)"}`
+    });
   };
 
   // Excel Import Handler
@@ -688,7 +929,10 @@ const ViewTraveller = ({ initialOpenAdd = false }) => {
             <button
               type="button"
               className="vm-btn-secondary vm-btn-refresh"
-              onClick={fetchTravellers}
+              onClick={() => {
+                fetchTravellers();
+                fetchAwayStudents();
+              }}
               disabled={isRefreshing}
               title="Refresh traveller records"
             >
@@ -777,7 +1021,7 @@ const ViewTraveller = ({ initialOpenAdd = false }) => {
         )}
 
         {/* ====================================================================
-            2. CATEGORY SEGMENTED TABS (Immediately below Page Header)
+            2. CATEGORY SEGMENTED TABS with live counts
             ==================================================================== */}
         <div className="traveller-category-segmented-control" role="tablist">
           {yearCategories.map((cat) => {
@@ -791,16 +1035,102 @@ const ViewTraveller = ({ initialOpenAdd = false }) => {
                 className={`category-segment-tab ${isActive ? "active" : ""}`}
                 onClick={() => setSelectedCategory(cat.value)}
               >
-                <span>{cat.label}</span>
+                <span>
+                  {cat.label} ({categoryCounts[cat.value] ?? 0})
+                </span>
               </button>
             );
           })}
         </div>
 
         {/* ====================================================================
-            3. COMPACT LIVE FILTERS IN A SINGLE HORIZONTAL ROW ON DESKTOP
+            2b. DEPARTMENT CHIPS + UNALLOCATED QUICK FILTER + VIEW TOGGLE
+            ==================================================================== */}
+        <div className="traveller-chip-bar">
+          <div className="traveller-dept-chips" role="group" aria-label="Filter by department">
+            <span className="traveller-chip-bar-label">Department</span>
+            <button
+              type="button"
+              className={`traveller-filter-chip ${!department ? "active" : ""}`}
+              aria-pressed={!department}
+              onClick={() => setDepartment("")}
+            >
+              All ({pools.department.length})
+            </button>
+            {departmentKeys.map((key) => {
+              const count = departmentCounts.get(key) || 0;
+              const isActive = department === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  className={`traveller-filter-chip ${isActive ? "active" : ""} ${
+                    count === 0 && !isActive ? "is-empty" : ""
+                  }`}
+                  aria-pressed={isActive}
+                  onClick={() => setDepartment(key)}
+                >
+                  {deptLabel(key)} ({count})
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="traveller-chip-bar-right">
+            <button
+              type="button"
+              className={`traveller-filter-chip traveller-chip-unallocated ${unallocatedOnly ? "active" : ""}`}
+              aria-pressed={unallocatedOnly}
+              onClick={() => setUnallocatedOnly((prev) => !prev)}
+              title="Show only travellers with no route or bus assigned"
+            >
+              <AlertCircle size={13} />
+              <span>Unallocated ({unallocatedCount})</span>
+            </button>
+
+            <div className="traveller-view-toggle" role="group" aria-label="Choose view">
+              <button
+                type="button"
+                className={viewMode === "table" ? "active" : ""}
+                aria-pressed={viewMode === "table"}
+                onClick={() => setViewMode("table")}
+              >
+                <List size={14} />
+                <span>Table view</span>
+              </button>
+              <button
+                type="button"
+                className={viewMode === "summary" ? "active" : ""}
+                aria-pressed={viewMode === "summary"}
+                onClick={() => setViewMode("summary")}
+              >
+                <LayoutGrid size={14} />
+                <span>Summary view</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* ====================================================================
+            3. COMPACT LIVE FILTERS (options & counts depend on all other filters)
             ==================================================================== */}
         <div className="fleet-filter-toolbar">
+          {/* Passenger Type Dropdown */}
+          <div className="fleet-filter-field">
+            <label htmlFor="filter-passenger-type">Passenger Type</label>
+            <select
+              id="filter-passenger-type"
+              value={passengerType}
+              onChange={(e) => setPassengerType(e.target.value)}
+              className="fleet-filter-select"
+              aria-label="Filter by Passenger Type"
+            >
+              <option value="">All Types</option>
+              <option value="Student">Student</option>
+              <option value="Staff">Staff</option>
+            </select>
+          </div>
+
           {/* Roll No / Staff ID Dropdown */}
           <div className="fleet-filter-field">
             <label htmlFor="filter-rollno">Roll No / Staff ID</label>
@@ -811,10 +1141,10 @@ const ViewTraveller = ({ initialOpenAdd = false }) => {
               className="fleet-filter-select"
               aria-label="Filter by Roll Number or Staff ID"
             >
-              <option value="">All IDs ({rollNumberOptions.length})</option>
-              {rollNumberOptions.map((rn) => (
-                <option key={rn} value={rn}>
-                  {rn}
+              <option value="">All IDs ({filterRollOptions.length})</option>
+              {filterRollOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.value}
                 </option>
               ))}
             </select>
@@ -830,10 +1160,10 @@ const ViewTraveller = ({ initialOpenAdd = false }) => {
               className="fleet-filter-select"
               aria-label="Filter by Route"
             >
-              <option value="">All Routes ({routeOptions.length})</option>
-              {routeOptions.map((r) => (
-                <option key={r.routeid} value={r.routeid}>
-                  Route #{r.routeid} - {r.routename}
+              <option value="">All Routes ({filterRouteOptions.length})</option>
+              {filterRouteOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  Route #{opt.value} - {routeNameById.get(opt.value.toLowerCase()) || `Route #${opt.value}`} ({opt.count})
                 </option>
               ))}
             </select>
@@ -849,10 +1179,10 @@ const ViewTraveller = ({ initialOpenAdd = false }) => {
               className="fleet-filter-select"
               aria-label="Filter by City"
             >
-              <option value="">All Cities ({cityOptions.length})</option>
-              {cityOptions.map((c) => (
-                <option key={c} value={c}>
-                  {c}
+              <option value="">All Cities ({filterCityOptions.length})</option>
+              {filterCityOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.value} ({opt.count})
                 </option>
               ))}
             </select>
@@ -868,10 +1198,10 @@ const ViewTraveller = ({ initialOpenAdd = false }) => {
               className="fleet-filter-select"
               aria-label="Filter by Boarding Stage"
             >
-              <option value="">All Stages ({stageOptions.length})</option>
-              {stageOptions.map((stg) => (
-                <option key={stg} value={stg}>
-                  {stg}
+              <option value="">All Stages ({filterStageOptions.length})</option>
+              {filterStageOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.value} ({opt.count})
                 </option>
               ))}
             </select>
@@ -884,7 +1214,7 @@ const ViewTraveller = ({ initialOpenAdd = false }) => {
               className={`fleet-btn-reset-filters ${hasActiveFilters ? "active" : ""}`}
               onClick={handleResetFilters}
               disabled={!hasActiveFilters}
-              title={hasActiveFilters ? "Clear all active filters" : "No filters active"}
+              title={hasActiveFilters ? "Reset year tab, department, quick filter and all dropdowns" : "No filters active"}
             >
               <RotateCcw size={13} />
               <span>Reset Filters</span>
@@ -892,193 +1222,369 @@ const ViewTraveller = ({ initialOpenAdd = false }) => {
           </div>
         </div>
 
-        {/* ====================================================================
-            4. TRAVELLER RECORDS TABLE (Starts directly with S.NO)
-            ==================================================================== */}
-        <div className="view-traveller-table-container">
-          <table className="view-traveller-table">
-            <thead>
-              <tr>
-                <th className="col-sno">S.NO</th>
-                <th className="col-name">NAME</th>
-                <th className="col-rollno">ROLL NO / STAFF ID</th>
-                <th className="col-role">ROLE</th>
-                <th className="col-branch">BRANCH</th>
-                <th className="col-year">YEAR / TYPE</th>
-                <th className="col-city">CITY</th>
-                <th className="col-stage">BOARDING STAGE</th>
-                <th className="col-route">ROUTE ID</th>
-                <th className="col-bus">ASSIGNED BUS</th>
-                <th className="col-actions">ACTIONS</th>
-              </tr>
-            </thead>
-            <tbody>
-              {loading ? (
-                <tr>
-                  <td colSpan="11" className="traveller-table-empty">
-                    <Loader2 size={24} className="spin-icon inline-icon" />
-                    <span>Loading traveller records...</span>
-                  </td>
-                </tr>
-              ) : paginatedData.length === 0 ? (
-                <tr>
-                  <td colSpan="11" className="traveller-table-empty">
-                    <Users size={28} style={{ color: "#94a3b8", marginBottom: "6px" }} />
-                    <p style={{ margin: 0, fontWeight: 600, color: "#475569" }}>
-                      No traveller records found matching the selected filters.
-                    </p>
-                    {hasActiveFilters && (
+        {viewMode === "summary" ? (
+          /* ==================================================================
+             4b. SUMMARY VIEW — year × department counts
+             ================================================================== */
+          <>
+            <p className="traveller-summary-note">
+              Travellers by year and department. Passenger Type, Roll No, Route, City, Boarding
+              Stage and Unallocated filters still apply. Click any number to open those travellers
+              in Table view.
+            </p>
+            <div className="view-traveller-table-container traveller-summary-container">
+              <table className="view-traveller-table traveller-summary-table">
+                <thead>
+                  <tr>
+                    <th className="summary-row-head-col">Year / Category</th>
+                    {departmentKeys.map((key) => (
+                      <th key={key} className="summary-num-col">{deptLabel(key)}</th>
+                    ))}
+                    <th className="summary-num-col">Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {summary.rows.map((row) => {
+                    const clickable = row.value !== "unknown";
+                    return (
+                      <tr key={row.value}>
+                        <th scope="row" className="summary-row-head">{row.label}</th>
+                        {departmentKeys.map((key) => {
+                          const count = summary.cells[row.value]?.[key] || 0;
+                          const isSelected = selectedCategory === row.value && department === key;
+                          return (
+                            <td key={key} className="summary-num-col">
+                              <button
+                                type="button"
+                                className={`summary-cell-btn ${count === 0 ? "is-zero" : ""} ${isSelected ? "selected" : ""}`}
+                                disabled={!clickable}
+                                onClick={() => openSummarySelection(row.value, key)}
+                                title={clickable ? `Show ${row.label} – ${deptLabel(key)} in Table view` : undefined}
+                              >
+                                {count}
+                              </button>
+                            </td>
+                          );
+                        })}
+                        <td className="summary-num-col summary-total-cell">
+                          <button
+                            type="button"
+                            className="summary-cell-btn summary-total-btn"
+                            disabled={!clickable}
+                            onClick={() => openSummarySelection(row.value, "")}
+                            title={clickable ? `Show all ${row.label} in Table view` : undefined}
+                          >
+                            {summary.rowTotals[row.value] || 0}
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <th scope="row" className="summary-row-head">Total</th>
+                    {departmentKeys.map((key) => (
+                      <td key={key} className="summary-num-col summary-total-cell">
+                        <button
+                          type="button"
+                          className="summary-cell-btn summary-total-btn"
+                          onClick={() => openSummarySelection("all", key)}
+                          title={`Show all ${deptLabel(key)} travellers in Table view`}
+                        >
+                          {summary.colTotals[key] || 0}
+                        </button>
+                      </td>
+                    ))}
+                    <td className="summary-num-col summary-total-cell">
                       <button
                         type="button"
-                        className="empty-state-reset-btn"
-                        onClick={handleResetFilters}
+                        className="summary-cell-btn summary-total-btn summary-grand-total"
+                        onClick={() => openSummarySelection("all", "")}
+                        title="Show all travellers in Table view"
                       >
-                        Reset All Filters
+                        {summary.grandTotal}
                       </button>
-                    )}
-                  </td>
-                </tr>
-              ) : (
-                paginatedData.map((t, idx) => {
-                  const sNo = startEntryIndex + idx;
-                  const isStudent = (t.role || "Student").toLowerCase() === "student";
-
-                  return (
-                    <tr key={t.id || t.rollno || idx}>
-                      <td className="col-sno-td">{sNo}</td>
-                      <td>
-                        <strong className="traveller-name-cell">{t.name}</strong>
-                      </td>
-                      <td>
-                        <span className="traveller-rollno-badge">{t.rollno}</span>
-                      </td>
-                      <td>
-                        <span className={`traveller-role-badge ${isStudent ? "student" : "staff"}`}>
-                          {t.role || "Student"}
-                        </span>
-                      </td>
-                      <td>
-                        <span className="traveller-branch-text">{t.branch || "—"}</span>
-                      </td>
-                      <td>
-                        <span className="traveller-year-pill">
-                          {t.year || t.stafftype || "N/A"}
-                        </span>
-                      </td>
-                      <td>
-                        <span className="traveller-city-badge">
-                          <MapPin size={11} /> {t.city || t.place || "—"}
-                        </span>
-                      </td>
-                      <td>
-                        <span className="traveller-stage-text">
-                          {t.stage_name || t.stage || t.point || "—"}
-                        </span>
-                      </td>
-                      <td>
-                        {t.routeid ? (
-                          <span className="traveller-route-badge">
-                            <RouteIcon size={11} /> Route #{t.routeid}
-                          </span>
-                        ) : (
-                          <span className="traveller-unallocated-text">None</span>
-                        )}
-                      </td>
-                      <td>
-                        {t.busno ? (
-                          <span className="traveller-bus-badge">
-                            <Bus size={11} /> Bus #{t.busno}
-                          </span>
-                        ) : (
-                          <span className="traveller-bus-unallocated">Not allocated</span>
-                        )}
-                      </td>
-                      <td>
-                        <div className="table-actions-cell">
-                          <button
-                            type="button"
-                            className="table-action-icon-btn action-edit-btn"
-                            onClick={() => handleOpenEditModal(t)}
-                            title={`Edit ${t.name}`}
-                          >
-                            <Pencil size={14} />
-                          </button>
-                          <button
-                            type="button"
-                            className="table-action-icon-btn action-delete-btn"
-                            onClick={() => handleOpenDelete(t)}
-                            title={`Delete ${t.name}`}
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </div>
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </>
+        ) : (
+          <>
+            {/* ====================================================================
+                4. TRAVELLER RECORDS TABLE (columns adapt to the active tab)
+                ==================================================================== */}
+            <div className="view-traveller-table-container">
+              <table className="view-traveller-table">
+                <thead>
+                  <tr>
+                    <th className="col-sno">S.NO</th>
+                    <th className="col-name">NAME</th>
+                    <th className="col-rollno">{tableMode === "staff" ? "STAFF ID" : "ROLL NO / STAFF ID"}</th>
+                    <th className="col-role">ROLE</th>
+                    <th className="col-branch">{tableMode === "staff" ? "DEPARTMENT" : "BRANCH"}</th>
+                    {tableMode === "all" && <th className="col-year">YEAR / TYPE</th>}
+                    {tableMode === "staff" && <th className="col-year">STAFF TYPE</th>}
+                    {tableMode === "staff" && <th className="col-phone">PHONE</th>}
+                    <th className="col-city">CITY</th>
+                    <th className="col-stage">BOARDING STAGE</th>
+                    <th className="col-route">ROUTE ID</th>
+                    <th className="col-bus">ASSIGNED BUS</th>
+                    <th className="col-actions">ACTIONS</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {loading ? (
+                    <tr>
+                      <td colSpan={tableColumnCount} className="traveller-table-empty">
+                        <Loader2 size={24} className="spin-icon inline-icon" />
+                        <span>Loading traveller records...</span>
                       </td>
                     </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
+                  ) : paginatedData.length === 0 ? (
+                    <tr>
+                      <td colSpan={tableColumnCount} className="traveller-table-empty">
+                        {isFilterConflict ? (
+                          <div className="traveller-conflict-empty-box">
+                            <AlertCircle size={30} style={{ color: "#e11d48", marginBottom: "8px" }} />
+                            <p style={{ margin: "0 0 4px", fontWeight: 700, color: "#9f1239", fontSize: "0.95rem" }}>
+                              Incompatible Filter Combination
+                            </p>
+                            <p style={{ margin: "0 0 14px", color: "#64748b", fontSize: "0.85rem", maxWidth: "560px", lineHeight: "1.45" }}>
+                              {isConflictStudentOnStaffTab
+                                ? "Passenger Type is set to 'Student' while the 'Staff Members' tab is selected. No records match both conditions."
+                                : `Passenger Type is set to 'Staff' while the '${activeCategoryLabel}' tab is selected. Academic year levels apply only to students.`}
+                            </p>
+                            <div className="traveller-conflict-actions">
+                              {isConflictStudentOnStaffTab ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="empty-state-resolve-btn"
+                                    onClick={() => setSelectedCategory("all")}
+                                  >
+                                    Switch Tab to All Passengers
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="empty-state-resolve-btn secondary"
+                                    onClick={() => setPassengerType("Staff")}
+                                  >
+                                    Set Passenger Type to Staff
+                                  </button>
+                                </>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="empty-state-resolve-btn"
+                                    onClick={() => setSelectedCategory("staff")}
+                                  >
+                                    Switch to Staff Members Tab
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="empty-state-resolve-btn secondary"
+                                    onClick={() => setPassengerType("Student")}
+                                  >
+                                    Set Passenger Type to Student
+                                  </button>
+                                </>
+                              )}
+                              <button
+                                type="button"
+                                className="empty-state-reset-btn"
+                                onClick={handleResetFilters}
+                              >
+                                Reset All Filters
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            <Users size={28} style={{ color: "#94a3b8", marginBottom: "6px" }} />
+                            <p style={{ margin: 0, fontWeight: 600, color: "#475569" }}>
+                              No traveller records found matching the selected filters.
+                            </p>
+                            {hasActiveFilters && (
+                              <button
+                                type="button"
+                                className="empty-state-reset-btn"
+                                onClick={handleResetFilters}
+                              >
+                                Reset All Filters
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                  ) : (
+                    paginatedData.map((t, idx) => {
+                      const sNo = startEntryIndex + idx;
+                      const isStudent = (t.role || "Student").toLowerCase() === "student";
+                      const away = awayByRoll.get(String(t.rollno || "").trim().toLowerCase());
 
-        {/* ====================================================================
-            5. PAGINATION FOOTER (Accurate Showing X-Y of Z & Rows per page selector)
-            ==================================================================== */}
-        <div className="view-traveller-pagination-footer">
-          <span className="pagination-info-text">
-            {filteredData.length === 0 ? (
-              "Showing 0 travellers"
-            ) : (
-              <>
-                Showing <strong>{startEntryIndex}–{endEntryIndex}</strong> of{" "}
-                <strong>{filteredData.length}</strong> travellers (Page {currentPage} of {totalPages})
-              </>
-            )}
-          </span>
+                      return (
+                        <tr key={t.id || t.rollno || idx}>
+                          <td className="col-sno-td">{sNo}</td>
+                          <td>
+                            <strong className="traveller-name-cell">{t.name}</strong>
+                            {away && (
+                              <span
+                                className={`ip-away-badge ${away.type === "Placement Drive" ? "away-placement" : ""}`}
+                                title={`${away.type} at ${away.company} until ${away.to_date}${away.seat_action === "pause" ? " · seat paused" : ""}`}
+                              >
+                                {away.type === "Placement Drive" ? "Placement Drive" : away.type === "Internship" ? "On Internship" : away.duty_label || "On Duty"}
+                              </span>
+                            )}
+                          </td>
+                          <td>
+                            <span className="traveller-rollno-badge">{t.rollno}</span>
+                          </td>
+                          <td>
+                            <span className={`traveller-role-badge ${isStudent ? "student" : "staff"}`}>
+                              {t.role || "Student"}
+                            </span>
+                          </td>
+                          <td>
+                            <span className="traveller-branch-text">{t.branch || t.department || "—"}</span>
+                          </td>
+                          {tableMode === "all" && (
+                            <td>
+                              <span className="traveller-year-pill">
+                                {t.year || t.stafftype || "N/A"}
+                              </span>
+                            </td>
+                          )}
+                          {tableMode === "staff" && (
+                            <td>
+                              <span className="traveller-year-pill">{t.stafftype || "N/A"}</span>
+                            </td>
+                          )}
+                          {tableMode === "staff" && (
+                            <td>
+                              <span className="traveller-stage-text">{t.phoneno || "—"}</span>
+                            </td>
+                          )}
+                          <td>
+                            <span className="traveller-city-badge">
+                              <MapPin size={11} /> {cityOf(t) || "—"}
+                            </span>
+                          </td>
+                          <td>
+                            <span className="traveller-stage-text">
+                              {stageOf(t) || "—"}
+                            </span>
+                          </td>
+                          <td>
+                            {t.routeid ? (
+                              <span className="traveller-route-badge">
+                                <RouteIcon size={11} /> Route #{t.routeid}
+                              </span>
+                            ) : (
+                              <span className="traveller-unallocated-text">None</span>
+                            )}
+                          </td>
+                          <td>
+                            {t.busno ? (
+                              <span className="traveller-bus-badge">
+                                <Bus size={11} /> Bus #{t.busno}
+                              </span>
+                            ) : (
+                              <span className="traveller-bus-unallocated">Not allocated</span>
+                            )}
+                          </td>
+                          <td>
+                            <div className="table-actions-cell">
+                              <button
+                                type="button"
+                                className="table-action-icon-btn action-edit-btn"
+                                onClick={() => handleOpenEditModal(t)}
+                                title={`Edit ${t.name}`}
+                              >
+                                <Pencil size={14} />
+                              </button>
+                              <button
+                                type="button"
+                                className="table-action-icon-btn action-delete-btn"
+                                onClick={() => handleOpenDelete(t)}
+                                title={`Delete ${t.name}`}
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
 
-          <div className="pagination-controls-group">
-            <button
-              type="button"
-              className="page-nav-btn"
-              disabled={currentPage === 1 || filteredData.length === 0}
-              onClick={() => setCurrentPage((prev) => Math.max(prev - 1, 1))}
-            >
-              <ChevronLeft size={14} />
-              <span>Previous</span>
-            </button>
+            {/* ====================================================================
+                5. PAGINATION FOOTER (Accurate Showing X-Y of Z)
+                ==================================================================== */}
+            <div className="view-traveller-pagination-footer">
+              <span className="pagination-info-text">
+                {filteredData.length === 0 ? (
+                  "Showing 0 travellers"
+                ) : (
+                  <>
+                    Showing <strong>{startEntryIndex}–{endEntryIndex}</strong> of{" "}
+                    <strong>{filteredData.length}</strong> travellers (Page {currentPage} of {totalPages})
+                  </>
+                )}
+              </span>
 
-            {Array.from({ length: Math.min(totalPages, 7) }, (_, i) => {
-              let pageNum = i + 1;
-              if (totalPages > 7) {
-                if (currentPage > 4 && currentPage < totalPages - 3) {
-                  pageNum = currentPage - 3 + i;
-                } else if (currentPage >= totalPages - 3) {
-                  pageNum = totalPages - 6 + i;
-                }
-              }
-              return (
+              <div className="pagination-controls-group">
                 <button
-                  key={pageNum}
                   type="button"
-                  className={`page-num-btn ${currentPage === pageNum ? "active" : ""}`}
-                  onClick={() => setCurrentPage(pageNum)}
+                  className="page-nav-btn"
+                  disabled={currentPage === 1 || filteredData.length === 0}
+                  onClick={() => setCurrentPage((prev) => Math.max(prev - 1, 1))}
                 >
-                  {pageNum}
+                  <ChevronLeft size={14} />
+                  <span>Previous</span>
                 </button>
-              );
-            })}
 
-            <button
-              type="button"
-              className="page-nav-btn"
-              disabled={currentPage === totalPages || filteredData.length === 0}
-              onClick={() => setCurrentPage((prev) => Math.min(prev + 1, totalPages))}
-            >
-              <span>Next</span>
-              <ChevronRight size={14} />
-            </button>
-          </div>
-        </div>
+                {Array.from({ length: Math.min(totalPages, 7) }, (_, i) => {
+                  let pageNum = i + 1;
+                  if (totalPages > 7) {
+                    if (currentPage > 4 && currentPage < totalPages - 3) {
+                      pageNum = currentPage - 3 + i;
+                    } else if (currentPage >= totalPages - 3) {
+                      pageNum = totalPages - 6 + i;
+                    }
+                  }
+                  return (
+                    <button
+                      key={pageNum}
+                      type="button"
+                      className={`page-num-btn ${currentPage === pageNum ? "active" : ""}`}
+                      onClick={() => setCurrentPage(pageNum)}
+                    >
+                      {pageNum}
+                    </button>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  className="page-nav-btn"
+                  disabled={currentPage === totalPages || filteredData.length === 0}
+                  onClick={() => setCurrentPage((prev) => Math.min(prev + 1, totalPages))}
+                >
+                  <span>Next</span>
+                  <ChevronRight size={14} />
+                </button>
+              </div>
+            </div>
+          </>
+        )}
       </div>
 
       {/* ====================================================================

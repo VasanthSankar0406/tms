@@ -43,6 +43,11 @@ app.use(cors({
 // Excel imports are sent as JSON rows, which can exceed Express's 100 KB default.
 app.use(express.json({ limit: '10mb' }));
 
+// Every API route needs a valid login token, except login, health, GPS-device and
+// privacy-notice routes (see PUBLIC_ROUTES in authToken.js).
+const { requireAuth, verifyToken } = require('./authToken');
+app.use(requireAuth);
+
 const ensureTravellerSchema = async (dbConnection) => {
     const promiseConnection = dbConnection.promise();
     await promiseConnection.query(`
@@ -142,8 +147,9 @@ connection.connect((err) => {
     } else {
         console.log('Connected to MySQL database successfully');
         ensureTravellerSchema(connection)
+            .then(() => ensureDelayMonitoringSchema(connection))
             .then(() => {
-                console.log('Traveller schema ready');
+                console.log('Traveller & Delay Monitoring schemas ready');
                 startHttpServer();
             })
             .catch((e) => {
@@ -154,9 +160,15 @@ connection.connect((err) => {
 });
 
 app.locals.connection = connection;
+app.locals.io = io;
 
 const busLookupRoutes = require('./routes/busLookup');
 const feesAndFleetRoutes = require('./routes/feesAndFleet');
+const emergencyRouteRoutes = require('./routes/emergencyRoute');
+const delayMonitoringRoutes = require('./routes/delayMonitoring');
+const internshipRoutes = require('./routes/internships');
+const privacyRoutes = require('./routes/privacy');
+const { ensureDelayMonitoringSchema } = require('./models/delayMonitoringSchema');
 
 app.use('/', authRoutes);
 app.use('/', routeRoutes);
@@ -167,6 +179,10 @@ app.use('/', attendanceRoutes);
 app.use('/', insuranceRoutes);
 app.use('/', busLookupRoutes);
 app.use('/', feesAndFleetRoutes);
+app.use('/', emergencyRouteRoutes);
+app.use('/', delayMonitoringRoutes);
+app.use('/', internshipRoutes);
+app.use('/', privacyRoutes);
 
 app.get('/api/health', (req, res) => {
     res.json({ status: 'ok', message: 'Backend is running' });
@@ -290,14 +306,15 @@ app.get('/driver-app', (req, res) => {
         <div class="driver-app">
             <h2>Driver Location Sharing</h2>
 
+            <div class="login-section" id="loginSection">
+                <p>Log in with your driver staff code and password to share your bus location:</p>
+                <input type="text" id="staffCode" placeholder="Staff code" class="bus-id-input" autocomplete="username" />
+                <input type="password" id="driverPassword" placeholder="Password" class="bus-id-input" autocomplete="current-password" />
+                <button id="loginBtn" class="start-btn" type="button">Log in</button>
+            </div>
             <div class="login-section">
-                <p>Enter your Vehicle ID to start sharing location:</p>
-                <input
-                    type="text"
-                    id="busId"
-                    placeholder="Vehicle ID (e.g., V001)"
-                    class="bus-id-input"
-                />
+                <p>Your bus:</p>
+                <input type="text" id="busId" placeholder="Log in first" class="bus-id-input" readonly />
             </div>
 
             <div class="location-controls">
@@ -328,10 +345,46 @@ app.get('/driver-app', (req, res) => {
             let watchId;
             let isSharing = false;
 
-            // Initialize socket connection
+            // Socket connects only after the driver logs in (the server rejects sockets without a token)
             const serverIP = window.location.hostname;
             const protocol = window.location.protocol === 'https:' ? 'https' : 'http';
-            socket = io(\`\${protocol}://\${serverIP}:5000\`);
+            const serverUrl = \`\${protocol}://\${serverIP}:5000\`;
+            let authToken = null;
+
+            document.getElementById('loginBtn').addEventListener('click', async () => {
+                const staffcode = document.getElementById('staffCode').value.trim();
+                const password = document.getElementById('driverPassword').value;
+                if (!staffcode || !password) {
+                    showError('Enter your staff code and password.');
+                    return;
+                }
+                try {
+                    const res = await fetch(\`\${serverUrl}/login\`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ username: staffcode, password, role: 'driver' })
+                    });
+                    const data = await res.json();
+                    if (!res.ok || !data.success) {
+                        showError(data.message || 'Login failed.');
+                        return;
+                    }
+                    if (!data.driverInfo || !data.driverInfo.vehicleId) {
+                        showError('No bus is assigned to your staff code.');
+                        return;
+                    }
+                    authToken = data.token;
+                    document.getElementById('busId').value = data.driverInfo.vehicleId;
+                    document.getElementById('loginSection').style.display = 'none';
+                    startBtn.disabled = false;
+                    errorMsg.style.display = 'none';
+                    socket = io(serverUrl, { auth: { token: authToken } });
+                    socket.on('connect_error', () => showError('Could not connect. Please log in again.'));
+                    socket.on('error', (e) => showError((e && e.message) || 'Server error.'));
+                } catch (e) {
+                    showError('Could not reach the server.');
+                }
+            });
 
             // DOM elements
             const busIdInput = document.getElementById('busId');
@@ -353,6 +406,10 @@ app.get('/driver-app', (req, res) => {
             stopBtn.addEventListener('click', stopLocationSharing);
 
             function startLocationSharing() {
+                if (!socket || !authToken) {
+                    showError('Please log in first.');
+                    return;
+                }
                 if (!navigator.geolocation) {
                     showError('Geolocation is not supported by this browser.');
                     return;
@@ -464,12 +521,38 @@ app.get('/driver-app', (req, res) => {
 });
 
 // Socket.IO connection handling
+// Every socket must present a valid login token (same token as the REST API).
+// Rooms: 'admins' | 'drivers', plus 'driver:<staffcode>' and 'bus:<vehicleid>' for drivers.
+io.use((socket, next) => {
+    const token = socket.handshake.auth?.token || socket.handshake.query?.token;
+    const user = verifyToken(token);
+    if (!user) return next(new Error('AUTH_REQUIRED'));
+    socket.data.user = user;
+    return next();
+});
+
 io.on('connection', (socket) => {
-    console.log('A user connected:', socket.id);
+    const user = socket.data.user;
+    socket.join(user.role === 'admin' ? 'admins' : 'drivers');
+    if (user.role === 'driver') {
+        socket.join(`driver:${user.sub}`);
+        if (user.vehicleId) socket.join(`bus:${user.vehicleId}`);
+    }
+    console.log(`Socket connected: ${socket.id} (${user.role})`);
 
     // Handle location updates from drivers
-    socket.on('locationUpdate', (data) => {
-        console.log('Location update received:', data);
+    socket.on('locationUpdate', (incoming) => {
+        if (user.exp * 1000 < Date.now()) {
+            socket.emit('error', { message: 'Session expired. Please log in again.' });
+            socket.disconnect(true);
+            return;
+        }
+        // Only a logged-in driver can share a location, and only for their own bus
+        if (user.role !== 'driver' || !user.vehicleId) {
+            socket.emit('error', { message: 'Only a logged-in driver with an assigned bus can share location.' });
+            return;
+        }
+        const data = { ...(incoming || {}), busId: String(user.vehicleId) };
         // Validate data
         if (!data.busId || !data.latitude || !data.longitude) {
             socket.emit('error', { message: 'Invalid location data' });
@@ -510,8 +593,8 @@ io.on('connection', (socket) => {
           }
         });
 
-        // Broadcast to admin clients
-        io.emit('locationUpdate', {
+        // Send to admins and this bus's own driver only
+        io.to('admins').to(`bus:${data.busId}`).emit('locationUpdate', {
             busId: data.busId,
             latitude: data.latitude,
             longitude: data.longitude,

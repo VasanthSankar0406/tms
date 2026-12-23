@@ -1,15 +1,21 @@
 import React, { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useLocation } from "react-router-dom";
 import axios from "axios";
 import { API_URL } from "../config";
+import { saveSession, clearSession } from "../auth";
+import { PrivacyNoticeModal } from "../components/privacy/PrivacyNotice";
 import "../styles/Login.css";
 
 const Login = () => {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState("admin");
-  const [error, setError] = useState("");
+  const [showPrivacy, setShowPrivacy] = useState(false);
   const navigate = useNavigate();
+  const location = useLocation();
+  const [error, setError] = useState(
+    new URLSearchParams(location.search).get("expired") ? "Your session has ended. Please sign in again." : ""
+  );
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -32,6 +38,8 @@ const Login = () => {
       const { data } = response;
 
       if (data.success) {
+        clearSession();
+        saveSession({ token: data.token, expiresAt: data.expiresAt, role });
         if (role === "admin") {
           localStorage.setItem("adminEmail", data.adminInfo.email);
           localStorage.setItem("isAdmin", "true");
@@ -146,10 +154,14 @@ const Login = () => {
                   Forgot password or username?
                 </button>
               </div>
+              <button type="button" className="pv-login-privacy" onClick={() => setShowPrivacy(true)}>
+                Privacy Notice &amp; Contact
+              </button>
             </form>
           </section>
         </main>
       </div>
+      {showPrivacy && <PrivacyNoticeModal onClose={() => setShowPrivacy(false)} />}
     </div>
   );
 };

@@ -1,17 +1,19 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
-import { FaBus, FaRoute, FaUserTie, FaUsers, FaWrench, FaCommentAlt, FaExclamationTriangle, FaBell, FaMapMarkerAlt, FaShieldAlt, FaShower, FaCheckCircle, FaClock } from 'react-icons/fa';
+import { FaBus, FaRoute, FaUserTie, FaUsers, FaWrench, FaBell, FaShower, FaSyncAlt } from 'react-icons/fa';
 import { API_URL } from '../config';
-import '../styles/BusStudentLookup.css';
+import '../styles/CentralizedDashboard.css';
 
 const CentralizedDashboard = () => {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [todayWashes, setTodayWashes] = useState([]);
+  const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => {
     fetchDashboardStats();
     fetchTodayWashing();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const fetchTodayWashing = async () => {
@@ -25,8 +27,12 @@ const CentralizedDashboard = () => {
     }
   };
 
-  const fetchDashboardStats = async () => {
-    setLoading(true);
+  const fetchDashboardStats = async (isManual = false) => {
+    if (isManual) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+    }
     try {
       const res = await axios.get(`${API_URL}/api/centralized-dashboard-stats`);
       if (res.data) {
@@ -36,117 +42,198 @@ const CentralizedDashboard = () => {
       console.error('Error loading centralized stats:', err);
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   };
 
+  const handleRefresh = () => {
+    fetchDashboardStats(true);
+    fetchTodayWashing();
+  };
+
   return (
-    <div className="bus-lookup-page">
-      <header className="bus-lookup-header" style={{ background: 'linear-gradient(135deg, #0f172a 0%, #1e1b4b 50%, #311b92 100%)' }}>
-        <div className="bus-lookup-header-copy">
-          <p className="bus-lookup-kicker" style={{ color: '#a5b4fc' }}>Executive Operations Control Center</p>
-          <h1>Centralized Transport Command Dashboard</h1>
-          <p className="bus-lookup-sub" style={{ color: '#c7d2fe' }}>
+    <div className="centralized-dashboard-container">
+      {/* 1. Header Banner */}
+      <header className="centralized-header">
+        <div className="centralized-header-content">
+          <p className="centralized-kicker">
+            <span className="live-indicator-dot"></span>
+            Executive Operations Control Center
+          </p>
+          <h1 className="centralized-title">Centralized Transport Command Dashboard</h1>
+          <p className="centralized-subtitle">
             Consolidated operational view of campus bus fleet, routes, drivers, passenger load, vehicle maintenance alerts, emergency notifications, and complaint resolutions.
           </p>
         </div>
+        <button
+          className="centralized-refresh-btn"
+          onClick={handleRefresh}
+          disabled={loading || refreshing}
+          title="Refresh dashboard metrics"
+        >
+          <FaSyncAlt className={refreshing ? 'spin' : ''} />
+          <span>{refreshing ? 'Refreshing...' : 'Refresh'}</span>
+        </button>
       </header>
 
       {loading ? (
-        <div className="loading-state">Loading executive command metrics...</div>
+        <div className="centralized-loading-state">
+          <div className="loading-spinner"></div>
+          <span>Loading executive command metrics...</span>
+        </div>
       ) : data && (
-        <div>
-          {/* Key Metrics Cards Grid */}
-          <div className="student-results-grid" style={{ marginBottom: '24px' }}>
-            <div className="result-card" style={{ borderLeft: '4px solid #2563eb' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div>
-                  <p className="city-sub" style={{ textTransform: 'uppercase', fontWeight: '700', fontSize: '11px' }}>Fleet Vehicles</p>
-                  <h2 style={{ fontSize: '32px', margin: '4px 0', color: '#0f172a' }}>{data.stats.totalBuses}</h2>
-                  <span className="roll-pill">Active Fleet</span>
+        <>
+          {/* 2. Key Metrics Cards Grid */}
+          <div className="centralized-metrics-grid">
+            <div className="centralized-stat-card card-fleet">
+              <div className="stat-card-body">
+                <span className="stat-label">Fleet Vehicles</span>
+                <h2 className="stat-value">{data.stats.totalBuses}</h2>
+                <div className="stat-pill-wrapper">
+                  <span className="stat-pill pill-blue">Active Fleet</span>
                 </div>
-                <FaBus style={{ fontSize: '36px', color: '#2563eb', opacity: 0.8 }} />
+              </div>
+              <div className="stat-icon-wrapper icon-blue">
+                <FaBus />
               </div>
             </div>
 
-            <div className="result-card" style={{ borderLeft: '4px solid #059669' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div>
-                  <p className="city-sub" style={{ textTransform: 'uppercase', fontWeight: '700', fontSize: '11px' }}>Active Bus Routes</p>
-                  <h2 style={{ fontSize: '32px', margin: '4px 0', color: '#0f172a' }}>{data.stats.activeRoutes}</h2>
-                  <span className="roll-pill" style={{ background: '#d1fae5', color: '#047857' }}>{data.stats.totalStages} Bus Stops</span>
+            <div className="centralized-stat-card card-routes">
+              <div className="stat-card-body">
+                <span className="stat-label">Active Bus Routes</span>
+                <h2 className="stat-value">{data.stats.activeRoutes}</h2>
+                <div className="stat-pill-wrapper">
+                  <span className="stat-pill pill-green">{data.stats.totalStages} Bus Stops</span>
                 </div>
-                <FaRoute style={{ fontSize: '36px', color: '#059669', opacity: 0.8 }} />
+              </div>
+              <div className="stat-icon-wrapper icon-green">
+                <FaRoute />
               </div>
             </div>
 
-            <div className="result-card" style={{ borderLeft: '4px solid #7c3aed' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div>
-                  <p className="city-sub" style={{ textTransform: 'uppercase', fontWeight: '700', fontSize: '11px' }}>Allocated Drivers</p>
-                  <h2 style={{ fontSize: '32px', margin: '4px 0', color: '#0f172a' }}>{data.stats.totalDrivers}</h2>
-                  <span className="roll-pill">Licensed Staff</span>
+            <div className="centralized-stat-card card-drivers">
+              <div className="stat-card-body">
+                <span className="stat-label">Allocated Drivers</span>
+                <h2 className="stat-value">{data.stats.totalDrivers}</h2>
+                <div className="stat-pill-wrapper">
+                  <span className="stat-pill pill-purple">Licensed Staff</span>
                 </div>
-                <FaUserTie style={{ fontSize: '36px', color: '#7c3aed', opacity: 0.8 }} />
+              </div>
+              <div className="stat-icon-wrapper icon-purple">
+                <FaUserTie />
               </div>
             </div>
 
-            <div className="result-card" style={{ borderLeft: '4px solid #0284c7' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div>
-                  <p className="city-sub" style={{ textTransform: 'uppercase', fontWeight: '700', fontSize: '11px' }}>Total Passengers</p>
-                  <h2 style={{ fontSize: '32px', margin: '4px 0', color: '#0f172a' }}>{data.stats.totalPassengers}</h2>
-                  <span className="roll-pill">Students & Faculty</span>
+            <div className="centralized-stat-card card-passengers">
+              <div className="stat-card-body">
+                <span className="stat-label">Total Passengers</span>
+                <h2 className="stat-value">{data.stats.totalPassengers}</h2>
+                <div className="stat-pill-wrapper">
+                  <span className="stat-pill pill-sky">Students & Faculty</span>
                 </div>
-                <FaUsers style={{ fontSize: '36px', color: '#0284c7', opacity: 0.8 }} />
+              </div>
+              <div className="stat-icon-wrapper icon-sky">
+                <FaUsers />
               </div>
             </div>
           </div>
 
-          {/* Operational Status Widgets */}
-          <div className="intimation-layout" style={{ marginBottom: '24px' }}>
-            <div className="bus-lookup-card">
-              <h3><FaWrench /> Service & Maintenance Alerts ({data.stats.activeMaintenances})</h3>
-              <p className="city-sub" style={{ marginBottom: '16px' }}>Upcoming vehicle services and active maintenance jobs.</p>
-              
-              {data.recentMaintenances.map((m) => (
-                <div key={m.id} style={{ background: '#f8fafc', padding: '12px', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '10px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <strong>Bus #{m.vehicleid} — {m.service_type}</strong>
-                    <span className={`role-pill ${m.status.toLowerCase().replace(' ', '-')}`}>{m.status}</span>
+          {/* 3. Operational Status Widgets */}
+          <div className="centralized-widgets-grid">
+            {/* Service & Maintenance Alerts */}
+            <div className="centralized-panel-card">
+              <div className="panel-card-header">
+                <div className="panel-icon-title">
+                  <div className="panel-header-icon wrench-icon">
+                    <FaWrench />
                   </div>
-                  <p className="city-sub" style={{ margin: '4px 0 0 0' }}>Due Date: {m.next_due_date} | Vendor: {m.vendor}</p>
+                  <div>
+                    <h3>
+                      Service & Maintenance Alerts{' '}
+                      <span className="header-badge">{data.stats.activeMaintenances}</span>
+                    </h3>
+                    <p className="panel-subtitle">Upcoming vehicle services and active maintenance jobs.</p>
+                  </div>
                 </div>
-              ))}
+              </div>
+              <div className="panel-card-content">
+                {data.recentMaintenances && data.recentMaintenances.length > 0 ? (
+                  data.recentMaintenances.map((m) => (
+                    <div key={m.id} className="status-item-card">
+                      <div className="status-item-top">
+                        <strong>Bus #{m.vehicleid} — {m.service_type}</strong>
+                        <span className={`status-pill ${m.status ? m.status.toLowerCase().replace(/\s+/g, '-') : 'pending'}`}>
+                          {m.status || 'Pending'}
+                        </span>
+                      </div>
+                      <p className="status-item-sub">
+                        Due Date: {m.next_due_date || 'N/A'} {m.vendor ? `| Vendor: ${m.vendor}` : ''}
+                      </p>
+                    </div>
+                  ))
+                ) : (
+                  <div className="empty-panel-state">
+                    <p>No active maintenance jobs or vehicle service alerts.</p>
+                  </div>
+                )}
+              </div>
             </div>
 
-            <div className="bus-lookup-card">
-              <h3><FaShower /> Buses Scheduled for Washing Today ({todayWashes.length})</h3>
-              <p className="city-sub" style={{ marginBottom: '16px' }}>Basic bus wash operations scheduled for today across bays.</p>
-
-              {todayWashes.slice(0, 5).map((w) => (
-                <div key={w.id} style={{ background: '#f8fafc', padding: '12px', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '10px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <strong>Bus #{w.vehicleid} ({w.registrationno})</strong>
-                    <span className={`role-pill ${w.status === 'Completed' ? 'resolved' : w.status === 'In Progress' ? 'in-progress' : 'pending'}`}>
-                      {w.status}
-                    </span>
+            {/* Buses Scheduled for Washing Today */}
+            <div className="centralized-panel-card">
+              <div className="panel-card-header">
+                <div className="panel-icon-title">
+                  <div className="panel-header-icon shower-icon">
+                    <FaShower />
                   </div>
-                  <p className="city-sub" style={{ margin: '4px 0 0 0' }}>
-                    Slot: {w.scheduled_time} | Bay: {w.service_bay} | Next Wash: {w.next_scheduled_date || 'N/A'}
-                  </p>
+                  <div>
+                    <h3>
+                      Buses Scheduled for Washing Today{' '}
+                      <span className="header-badge">{todayWashes.length}</span>
+                    </h3>
+                    <p className="panel-subtitle">Basic bus wash operations scheduled for today across bays.</p>
+                  </div>
                 </div>
-              ))}
-              {todayWashes.length === 0 && (
-                <p className="city-sub" style={{ textAlign: 'center', padding: '12px' }}>No buses scheduled for washing today.</p>
-              )}
+              </div>
+              <div className="panel-card-content">
+                {todayWashes && todayWashes.length > 0 ? (
+                  todayWashes.slice(0, 5).map((w) => (
+                    <div key={w.id} className="status-item-card">
+                      <div className="status-item-top">
+                        <strong>Bus #{w.vehicleid} {w.registrationno ? `(${w.registrationno})` : ''}</strong>
+                        <span className={`status-pill ${w.status === 'Completed' ? 'resolved' : w.status === 'In Progress' ? 'in-progress' : 'pending'}`}>
+                          {w.status || 'Scheduled'}
+                        </span>
+                      </div>
+                      <p className="status-item-sub">
+                        Slot: {w.scheduled_time || 'N/A'} | Bay: {w.service_bay || 'N/A'} | Next Wash: {w.next_scheduled_date || 'N/A'}
+                      </p>
+                    </div>
+                  ))
+                ) : (
+                  <div className="empty-panel-state">
+                    <p>No buses scheduled for washing today.</p>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 
-          {/* Recent Broadcast Dispatches */}
-          <div className="bus-lookup-card">
-            <h3><FaBell /> Recent Multi-Channel Dispatches (Email & SMS)</h3>
-            <div className="table-responsive" style={{ marginTop: '14px' }}>
-              <table className="roster-table">
+          {/* 4. Recent Multi-Channel Dispatches */}
+          <div className="centralized-panel-card centralized-dispatches-card">
+            <div className="panel-card-header">
+              <div className="panel-icon-title">
+                <div className="panel-header-icon bell-icon">
+                  <FaBell />
+                </div>
+                <div>
+                  <h3>Recent Multi-Channel Dispatches (Email & SMS)</h3>
+                  <p className="panel-subtitle">Live broadcast logs of route adjustments, vehicle replacements, and emergency alerts.</p>
+                </div>
+              </div>
+            </div>
+            <div className="centralized-table-wrapper">
+              <table className="centralized-table">
                 <thead>
                   <tr>
                     <th>Date</th>
@@ -156,19 +243,27 @@ const CentralizedDashboard = () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {data.recentNotifications.map((n) => (
-                    <tr key={n.id}>
-                      <td>{n.effective_date}</td>
-                      <td><strong>Route {n.routeid}</strong></td>
-                      <td><strong className="highlight">{n.new_vehicleid}</strong></td>
-                      <td>{n.message}</td>
+                  {data.recentNotifications && data.recentNotifications.length > 0 ? (
+                    data.recentNotifications.map((n) => (
+                      <tr key={n.id}>
+                        <td className="cell-date">{n.effective_date}</td>
+                        <td><span className="route-badge">Route {n.routeid}</span></td>
+                        <td><strong className="vehicle-highlight">{n.new_vehicleid}</strong></td>
+                        <td className="cell-message">{n.message}</td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan="4" className="empty-table-cell">
+                        No recent multi-channel broadcast dispatches found.
+                      </td>
                     </tr>
-                  ))}
+                  )}
                 </tbody>
               </table>
             </div>
           </div>
-        </div>
+        </>
       )}
     </div>
   );

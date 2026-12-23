@@ -240,7 +240,11 @@ const BusSeatingAllocation = () => {
       "S.No": idx + 1,
       "Seat No": s.seat_no,
       "Seat Position": `${s.side} (${s.position})`,
-      "Occupancy Status": s.is_occupied ? "Occupied" : "Available",
+      "Occupancy Status": s.temporarily_free
+        ? `Temporarily free until ${s.free_until} (${s.free_reason})`
+        : s.is_occupied
+        ? "Occupied"
+        : "Available",
       "Passenger Name": s.passenger_name || "—",
       "Roll No / Staff ID": s.rollno || "—",
       Role: s.role || "—",
@@ -278,6 +282,45 @@ const BusSeatingAllocation = () => {
 
     return { normalRows: normal, rearSeats: rear };
   }, [busData]);
+
+  // Seat tile. A seat whose student is away on Internship / Placement with
+  // "Pause seat" is shown as temporarily free; the backend works this out from
+  // the dates, so it returns to the student automatically after the To date.
+  const fmtShortDate = (d) =>
+    d ? new Date(`${d}T00:00:00`).toLocaleDateString("en-IN", { day: "2-digit", month: "short" }) : "";
+
+  const seatClassName = (seat) => {
+    if (!seat.is_occupied) return "seat-avail";
+    if (seat.temporarily_free) return "seat-temp-free";
+    return seat.role === "Staff" ? "seat-staff" : "seat-occupied";
+  };
+
+  const seatTitle = (seat) => {
+    if (seat.temporarily_free) {
+      return `${seat.passenger_name} is away (${seat.free_reason}) - seat temporarily free until ${fmtShortDate(seat.free_until)}. Click to view`;
+    }
+    return seat.is_occupied
+      ? `${seat.passenger_name} (${seat.rollno || "Allocated"}) - Click to view`
+      : `Seat ${seat.seat_no} is Available - Click to allocate`;
+  };
+
+  const renderSeat = (seat) => (
+    <div
+      key={seat.seat_no}
+      className={`bus-seat ${seatClassName(seat)}`}
+      onClick={() => handleSeatClick(seat)}
+      title={seatTitle(seat)}
+    >
+      <span className="seat-number-tag">{seat.seat_no}</span>
+      {seat.temporarily_free ? (
+        <span className="seat-status-sub">Free till {fmtShortDate(seat.free_until)}</span>
+      ) : seat.is_occupied ? (
+        <span className="seat-passenger-initials">{seat.passenger_name?.split(" ")[0] || "Occupied"}</span>
+      ) : (
+        <span className="seat-status-sub">+ Assign</span>
+      )}
+    </div>
+  );
 
   // Filtered passenger seats for table
   const filteredTableSeats = useMemo(() => {
@@ -458,6 +501,14 @@ const BusSeatingAllocation = () => {
                 <div className="seating-metric-label">Available</div>
               </div>
 
+              <div
+                className="seating-metric-chip metric-temp-free"
+                title="Seats of students away on internship / placement (seat paused) for today"
+              >
+                <div className="seating-metric-val">{busData.metrics.temporarilyFreeCount || 0}</div>
+                <div className="seating-metric-label">Temporarily Free</div>
+              </div>
+
               <div className="seating-metric-chip metric-amber">
                 <div className="seating-metric-val">{busData.metrics.occupancyRate}%</div>
                 <div className="seating-metric-label">Occupancy</div>
@@ -478,6 +529,11 @@ const BusSeatingAllocation = () => {
           <div className="legend-item">
             <div className="legend-swatch swatch-occupied" />
             <span>Allocated to Student</span>
+          </div>
+
+          <div className="legend-item">
+            <div className="legend-swatch swatch-temp-free" />
+            <span>Temporarily Free (Student on Internship / Placement)</span>
           </div>
 
           <div className="legend-item">
@@ -534,127 +590,19 @@ const BusSeatingAllocation = () => {
                         <div className="row-label">R{rowNum}</div>
 
                         {/* Column A (Left Window) */}
-                        {r["A"] ? (
-                          <div
-                            className={`bus-seat ${
-                              r["A"].is_occupied
-                                ? r["A"].role === "Staff"
-                                  ? "seat-staff"
-                                  : "seat-occupied"
-                                : "seat-avail"
-                            }`}
-                            onClick={() => handleSeatClick(r["A"])}
-                            title={
-                              r["A"].is_occupied
-                                ? `${r["A"].passenger_name} (${r["A"].rollno || "Allocated"}) - Click to view`
-                                : `Seat ${r["A"].seat_no} is Available - Click to allocate`
-                            }
-                          >
-                            <span className="seat-number-tag">{r["A"].seat_no}</span>
-                            {r["A"].is_occupied ? (
-                              <span className="seat-passenger-initials">
-                                {r["A"].passenger_name?.split(" ")[0] || "Occupied"}
-                              </span>
-                            ) : (
-                              <span className="seat-status-sub">+ Assign</span>
-                            )}
-                          </div>
-                        ) : (
-                          <div />
-                        )}
+                        {r["A"] ? renderSeat(r["A"]) : <div />}
 
                         {/* Column B (Left Aisle) */}
-                        {r["B"] ? (
-                          <div
-                            className={`bus-seat ${
-                              r["B"].is_occupied
-                                ? r["B"].role === "Staff"
-                                  ? "seat-staff"
-                                  : "seat-occupied"
-                                : "seat-avail"
-                            }`}
-                            onClick={() => handleSeatClick(r["B"])}
-                            title={
-                              r["B"].is_occupied
-                                ? `${r["B"].passenger_name} (${r["B"].rollno || "Allocated"}) - Click to view`
-                                : `Seat ${r["B"].seat_no} is Available - Click to allocate`
-                            }
-                          >
-                            <span className="seat-number-tag">{r["B"].seat_no}</span>
-                            {r["B"].is_occupied ? (
-                              <span className="seat-passenger-initials">
-                                {r["B"].passenger_name?.split(" ")[0] || "Occupied"}
-                              </span>
-                            ) : (
-                              <span className="seat-status-sub">+ Assign</span>
-                            )}
-                          </div>
-                        ) : (
-                          <div />
-                        )}
+                        {r["B"] ? renderSeat(r["B"]) : <div />}
 
                         {/* Center Gangway / Aisle */}
                         <div className="aisle-gap">AISLE</div>
 
                         {/* Column C (Right Aisle) */}
-                        {r["C"] ? (
-                          <div
-                            className={`bus-seat ${
-                              r["C"].is_occupied
-                                ? r["C"].role === "Staff"
-                                  ? "seat-staff"
-                                  : "seat-occupied"
-                                : "seat-avail"
-                            }`}
-                            onClick={() => handleSeatClick(r["C"])}
-                            title={
-                              r["C"].is_occupied
-                                ? `${r["C"].passenger_name} (${r["C"].rollno || "Allocated"}) - Click to view`
-                                : `Seat ${r["C"].seat_no} is Available - Click to allocate`
-                            }
-                          >
-                            <span className="seat-number-tag">{r["C"].seat_no}</span>
-                            {r["C"].is_occupied ? (
-                              <span className="seat-passenger-initials">
-                                {r["C"].passenger_name?.split(" ")[0] || "Occupied"}
-                              </span>
-                            ) : (
-                              <span className="seat-status-sub">+ Assign</span>
-                            )}
-                          </div>
-                        ) : (
-                          <div />
-                        )}
+                        {r["C"] ? renderSeat(r["C"]) : <div />}
 
                         {/* Column D (Right Window) */}
-                        {r["D"] ? (
-                          <div
-                            className={`bus-seat ${
-                              r["D"].is_occupied
-                                ? r["D"].role === "Staff"
-                                  ? "seat-staff"
-                                  : "seat-occupied"
-                                : "seat-avail"
-                            }`}
-                            onClick={() => handleSeatClick(r["D"])}
-                            title={
-                              r["D"].is_occupied
-                                ? `${r["D"].passenger_name} (${r["D"].rollno || "Allocated"}) - Click to view`
-                                : `Seat ${r["D"].seat_no} is Available - Click to allocate`
-                            }
-                          >
-                            <span className="seat-number-tag">{r["D"].seat_no}</span>
-                            {r["D"].is_occupied ? (
-                              <span className="seat-passenger-initials">
-                                {r["D"].passenger_name?.split(" ")[0] || "Occupied"}
-                              </span>
-                            ) : (
-                              <span className="seat-status-sub">+ Assign</span>
-                            )}
-                          </div>
-                        ) : (
-                          <div />
-                        )}
+                        {r["D"] ? renderSeat(r["D"]) : <div />}
                       </div>
                     );
                   })}
@@ -665,33 +613,7 @@ const BusSeatingAllocation = () => {
                   <div className="bus-rear-row">
                     <div className="rear-bench-label">REAR 5-SEAT BENCH</div>
                     <div className="rear-bench-grid">
-                      {groupedRows.rearSeats.map((seat) => (
-                        <div
-                          key={seat.seat_no}
-                          className={`bus-seat ${
-                            seat.is_occupied
-                              ? seat.role === "Staff"
-                                ? "seat-staff"
-                                : "seat-occupied"
-                              : "seat-avail"
-                          }`}
-                          onClick={() => handleSeatClick(seat)}
-                          title={
-                            seat.is_occupied
-                              ? `${seat.passenger_name} (${seat.rollno || "Allocated"}) - Click to view`
-                              : `Seat ${seat.seat_no} is Available - Click to allocate`
-                          }
-                        >
-                          <span className="seat-number-tag">{seat.seat_no}</span>
-                          {seat.is_occupied ? (
-                            <span className="seat-passenger-initials">
-                              {seat.passenger_name?.split(" ")[0] || "Occupied"}
-                            </span>
-                          ) : (
-                            <span className="seat-status-sub">+ Assign</span>
-                          )}
-                        </div>
-                      ))}
+                      {groupedRows.rearSeats.map((seat) => renderSeat(seat))}
                     </div>
                   </div>
                 )}
@@ -760,12 +682,19 @@ const BusSeatingAllocation = () => {
                       <td>
                         <span
                           className={
-                            s.is_occupied
+                            s.temporarily_free
+                              ? "seating-badge-temp-free"
+                              : s.is_occupied
                               ? "seating-badge-allocated"
                               : "seating-badge-available"
                           }
+                          title={s.temporarily_free ? `${s.free_reason} until ${s.free_until}` : undefined}
                         >
-                          {s.is_occupied ? (
+                          {s.temporarily_free ? (
+                            <>
+                              <Armchair size={11} /> Free till {fmtShortDate(s.free_until)}
+                            </>
+                          ) : s.is_occupied ? (
                             <>
                               <UserCheck size={11} /> Allocated
                             </>
@@ -1017,6 +946,13 @@ const BusSeatingAllocation = () => {
             </div>
 
             <div className="seating-modal-body">
+              {seatDetailsModal.seat.temporarily_free && (
+                <div className="seating-temp-free-note">
+                  <strong>Temporarily free</strong> — {seatDetailsModal.seat.passenger_name} is away (
+                  {seatDetailsModal.seat.free_reason}) from {fmtShortDate(seatDetailsModal.seat.free_from)} to{" "}
+                  {fmtShortDate(seatDetailsModal.seat.free_until)}. The seat returns to them automatically after that.
+                </div>
+              )}
               <div className="seating-passenger-detail-card">
                 <div className="seating-passenger-detail-header">
                   <div className="seating-detail-avatar">

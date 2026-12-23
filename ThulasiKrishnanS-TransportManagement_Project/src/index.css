@@ -89,6 +89,15 @@ html {
   -webkit-text-size-adjust: 100%;
 }
 
+/* The browser window never scrolls. Scrolling happens inside
+   .app-main (admin layout) or .scroll-page (login / driver portal). */
+html,
+body,
+#root {
+  height: 100%;
+  overflow: hidden;
+}
+
 body {
   margin: 0;
   padding: 0;
@@ -97,7 +106,12 @@ body {
   line-height: 1.6;
   color: var(--gray-800);
   background: #eef3f8;
-  min-height: 100vh;
+}
+
+/* Scroll container for pages outside the admin layout */
+.scroll-page {
+  height: 100%;
+  overflow-y: auto;
   overflow-x: hidden;
 }
 

@@ -2,7 +2,6 @@ import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react'
 import { MapContainer, TileLayer, Marker, Popup, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import io from 'socket.io-client';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -20,6 +19,7 @@ import {
   Navigation
 } from 'lucide-react';
 import { API_URL, SOCKET_URL } from '../config';
+import { connectSocket } from '../auth';
 import '../styles/BusLocation.css';
 
 // Dynamic Map Controller for smooth flyTo zoom
@@ -257,7 +257,7 @@ const BusLocation = () => {
   useEffect(() => {
     fetchLocations();
 
-    const newSocket = io(SOCKET_URL);
+    const newSocket = connectSocket(SOCKET_URL);
 
     newSocket.on('locationUpdate', (data) => {
       setLocations((prevLocations) => {

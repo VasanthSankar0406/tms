@@ -23,6 +23,7 @@ import {
 import { exportStudentAttendanceToPDF } from "./ReportGenerator";
 import { API_URL } from "../config";
 import "../styles/StudentAttendance.css";
+import "../styles/InternshipPlacement.css";
 import EditStudentAttendance from "./StudentAttendance/EditStudentAttendance";
 
 const StudentAttendance = () => {
@@ -503,6 +504,16 @@ const StudentAttendance = () => {
                           <Users size={12} />
                           <strong>{record.student_count} Students</strong>
                         </span>
+                        {record.on_duty_count > 0 && (
+                          <span
+                            className="ip-away-badge"
+                            title={`On Duty (not absent): ${(record.on_duty_students || [])
+                              .map((s) => `${s.name} – ${s.label}${s.company ? ` at ${s.company}` : ""}`)
+                              .join(", ")}`}
+                          >
+                            + {record.on_duty_count} On Duty
+                          </span>
+                        )}
                       </td>
                       <td>
                         <div className="driver-name-wrapper">

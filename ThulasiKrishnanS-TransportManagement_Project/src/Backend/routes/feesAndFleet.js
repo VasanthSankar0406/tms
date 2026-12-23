@@ -3,6 +3,7 @@ const router = express.Router();
 const {
     listRecords, getRecord, saveRecord, updateRecord, deleteRecord, saveNotification
 } = require('../dbRecords');
+const internshipStore = require('../internshipStore');
 
 const normalize = (value) => String(value || '').trim().toLowerCase();
 const todayString = () => {
@@ -383,6 +384,33 @@ router.get('/api/bus-seating/:vehicleid', async (req, res) => {
         const unassignedPassengers = travellers.filter(t => !occupied.has(Number(t.id)));
         const occupiedCount = seating.seats.filter(s => s.is_occupied).length;
         const totalSeats = seating.seats.length;
+
+        // Seats whose student is away (Internship / Placement) with "Pause seat" are shown as
+        // temporarily free for those dates. Nothing is written to the seat plan, so the seat
+        // is automatically back with its owner once the To date has passed.
+        const seatDate = internshipStore.isValidDateString(req.query.date)
+            ? internshipStore.toDateString(req.query.date)
+            : internshipStore.todayString();
+        let pausedByRoll = new Map();
+        try {
+            const active = await internshipStore.activeByRollno(connection, seatDate);
+            pausedByRoll = new Map([...active].filter(([, entry]) => entry.seat_action === 'pause'));
+        } catch (error) {
+            console.error('Could not load internship entries for seating:', error.message);
+        }
+        seating.seats = seating.seats.map((seat) => {
+            const entry = seat.is_occupied && seat.rollno ? pausedByRoll.get(internshipStore.normRoll(seat.rollno)) : null;
+            if (!entry) return { ...seat, temporarily_free: false };
+            return {
+                ...seat,
+                temporarily_free: true,
+                free_from: entry.from_date,
+                free_until: entry.to_date,
+                free_reason: `${internshipStore.dutyLabel(entry)} – ${entry.company}`
+            };
+        });
+        const temporarilyFreeCount = seating.seats.filter((s) => s.temporarily_free).length;
+
         res.json({
             success: true,
             vehicle: {
@@ -391,7 +419,12 @@ router.get('/api/bus-seating/:vehicleid', async (req, res) => {
                 city: vehicle.city || 'Campus Depot', driver_name: vehicle.driver_name || 'Assigned Driver',
                 driver_phone: vehicle.driver_phone || 'N/A'
             },
-            metrics: { totalSeats, occupiedCount, availableCount: totalSeats - occupiedCount, occupancyRate: totalSeats ? Math.round(occupiedCount / totalSeats * 100) : 0 },
+            seat_date: seatDate,
+            metrics: {
+                totalSeats, occupiedCount, availableCount: totalSeats - occupiedCount,
+                temporarilyFreeCount,
+                occupancyRate: totalSeats ? Math.round(occupiedCount / totalSeats * 100) : 0
+            },
             seats: seating.seats, unassignedPassengers
         });
     } catch (error) { fail(res, error); }

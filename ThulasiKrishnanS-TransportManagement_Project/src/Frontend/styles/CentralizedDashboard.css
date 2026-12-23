@@ -1,0 +1,542 @@
+/* ==========================================================================
+   CENTRALIZED TRANSPORT COMMAND DASHBOARD
+   Executive Operations Control Center styling
+   ========================================================================== */
+
+.centralized-dashboard-container {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 4px;
+}
+
+/* --------------------------------------------------------------------------
+   1. HERO BANNER HEADER
+   -------------------------------------------------------------------------- */
+.centralized-header {
+  background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 55%, #311b92 100%);
+  border-radius: 16px;
+  padding: 28px 32px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20px;
+  box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.3), 0 8px 10px -6px rgba(15, 23, 42, 0.2);
+  color: #ffffff;
+  position: relative;
+  overflow: hidden;
+}
+
+.centralized-header::after {
+  content: '';
+  position: absolute;
+  top: -50px;
+  right: -50px;
+  width: 200px;
+  height: 200px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(165, 180, 252, 0.15) 0%, transparent 70%);
+  pointer-events: none;
+}
+
+.centralized-header-content {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 820px;
+}
+
+.centralized-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #a5b4fc;
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  margin: 0;
+}
+
+.live-indicator-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #22c55e;
+  box-shadow: 0 0 10px #22c55e;
+  display: inline-block;
+  animation: pulse-green 2s infinite;
+}
+
+@keyframes pulse-green {
+  0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7); }
+  70% { transform: scale(1); box-shadow: 0 0 0 8px rgba(34, 197, 94, 0); }
+  100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(34, 197, 94, 0); }
+}
+
+.centralized-title {
+  color: #ffffff !important;
+  font-size: 1.85rem;
+  font-weight: 700;
+  margin: 4px 0 8px 0;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+
+.centralized-subtitle {
+  color: #c7d2fe;
+  font-size: 0.92rem;
+  margin: 0;
+  line-height: 1.55;
+  font-weight: 400;
+}
+
+.centralized-refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 18px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  color: #ffffff;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.2s ease;
+  backdrop-filter: blur(8px);
+}
+
+.centralized-refresh-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+  border-color: rgba(255, 255, 255, 0.4);
+  transform: translateY(-1px);
+}
+
+.centralized-refresh-btn .spin {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  100% { transform: rotate(360deg); }
+}
+
+/* --------------------------------------------------------------------------
+   2. KEY METRICS GRID
+   -------------------------------------------------------------------------- */
+.centralized-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 18px;
+  width: 100%;
+}
+
+@media (max-width: 1200px) {
+  .centralized-metrics-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .centralized-metrics-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.centralized-stat-card {
+  background: #ffffff;
+  border-radius: 14px;
+  border: 1px solid #e2e8f0;
+  padding: 20px 22px;
+  box-shadow: 0 4px 16px rgba(15, 30, 50, 0.04);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.centralized-stat-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 24px rgba(15, 30, 50, 0.08);
+}
+
+.centralized-stat-card.card-fleet {
+  border-left: 5px solid #2563eb;
+}
+
+.centralized-stat-card.card-routes {
+  border-left: 5px solid #059669;
+}
+
+.centralized-stat-card.card-drivers {
+  border-left: 5px solid #7c3aed;
+}
+
+.centralized-stat-card.card-passengers {
+  border-left: 5px solid #0284c7;
+}
+
+.stat-card-body {
+  display: flex;
+  flex-direction: column;
+}
+
+.stat-label {
+  text-transform: uppercase;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #64748b;
+  letter-spacing: 0.06em;
+  margin-bottom: 4px;
+}
+
+.stat-value {
+  font-size: 2.1rem;
+  font-weight: 800;
+  color: #0f172a;
+  margin: 2px 0 8px 0;
+  line-height: 1.1;
+}
+
+.stat-pill-wrapper {
+  display: flex;
+  align-items: center;
+}
+
+.stat-pill {
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 20px;
+  display: inline-block;
+}
+
+.pill-blue {
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.pill-green {
+  background: #ecfdf5;
+  color: #047857;
+}
+
+.pill-purple {
+  background: #f5f3ff;
+  color: #6d28d9;
+}
+
+.pill-sky {
+  background: #f0f9ff;
+  color: #0369a1;
+}
+
+.stat-icon-wrapper {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.6rem;
+  flex-shrink: 0;
+}
+
+.icon-blue {
+  background: #eff6ff;
+  color: #2563eb;
+}
+
+.icon-green {
+  background: #ecfdf5;
+  color: #059669;
+}
+
+.icon-purple {
+  background: #f5f3ff;
+  color: #7c3aed;
+}
+
+.icon-sky {
+  background: #f0f9ff;
+  color: #0284c7;
+}
+
+/* --------------------------------------------------------------------------
+   3. OPERATIONAL STATUS WIDGETS GRID
+   -------------------------------------------------------------------------- */
+.centralized-widgets-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+  width: 100%;
+}
+
+@media (max-width: 960px) {
+  .centralized-widgets-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.centralized-panel-card {
+  background: #ffffff;
+  border-radius: 14px;
+  border: 1px solid #e2e8f0;
+  padding: 22px 24px;
+  box-shadow: 0 4px 16px rgba(15, 30, 50, 0.04);
+  display: flex;
+  flex-direction: column;
+}
+
+.panel-card-header {
+  margin-bottom: 18px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.panel-icon-title {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.panel-header-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.25rem;
+  flex-shrink: 0;
+}
+
+.wrench-icon {
+  background: #fffbeb;
+  color: #d97706;
+}
+
+.shower-icon {
+  background: #f0fdfa;
+  color: #0d9488;
+}
+
+.bell-icon {
+  background: #eff6ff;
+  color: #2563eb;
+}
+
+.panel-icon-title h3 {
+  font-size: 1.1rem;
+  font-weight: 700;
+  color: #0f172a;
+  margin: 0 0 4px 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.header-badge {
+  background: #e2e8f0;
+  color: #334155;
+  font-size: 0.75rem;
+  padding: 2px 8px;
+  border-radius: 12px;
+  font-weight: 700;
+}
+
+.panel-subtitle {
+  font-size: 0.83rem;
+  color: #64748b;
+  margin: 0;
+}
+
+.panel-card-content {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.status-item-card {
+  background: #f8fafc;
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid #e2e8f0;
+  transition: all 0.15s ease;
+}
+
+.status-item-card:hover {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+}
+
+.status-item-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.status-item-top strong {
+  font-size: 0.92rem;
+  color: #1e293b;
+}
+
+.status-item-sub {
+  margin: 6px 0 0 0;
+  font-size: 0.82rem;
+  color: #64748b;
+}
+
+.status-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.status-pill.pending {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.status-pill.in-progress {
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+.status-pill.completed,
+.status-pill.resolved {
+  background: #d1fae5;
+  color: #065f46;
+}
+
+.empty-panel-state {
+  text-align: center;
+  padding: 24px 16px;
+  color: #64748b;
+  font-size: 0.86rem;
+  background: #f8fafc;
+  border-radius: 10px;
+  border: 1px dashed #cbd5e1;
+}
+
+.empty-panel-state p {
+  margin: 0;
+}
+
+/* --------------------------------------------------------------------------
+   4. RECENT MULTI-CHANNEL DISPATCHES TABLE
+   -------------------------------------------------------------------------- */
+.centralized-dispatches-card {
+  width: 100%;
+}
+
+.centralized-table-wrapper {
+  overflow-x: auto;
+  border-radius: 10px;
+  border: 1px solid #e2e8f0;
+  margin-top: 8px;
+}
+
+.centralized-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  background: #ffffff;
+}
+
+.centralized-table th {
+  background: #f8fafc;
+  color: #475569;
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 14px 18px;
+  border-bottom: 1px solid #e2e8f0;
+  white-space: nowrap;
+}
+
+.centralized-table td {
+  padding: 13px 18px;
+  font-size: 0.86rem;
+  color: #1e293b;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.centralized-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.centralized-table tbody tr:hover {
+  background: #f8fafc;
+}
+
+.cell-date {
+  font-weight: 600;
+  color: #475569;
+  white-space: nowrap;
+}
+
+.route-badge {
+  background: #e0f2fe;
+  color: #0369a1;
+  padding: 3px 9px;
+  border-radius: 6px;
+  font-weight: 600;
+  font-size: 0.8rem;
+  display: inline-block;
+}
+
+.vehicle-highlight {
+  color: #0f172a;
+  font-weight: 700;
+}
+
+.cell-message {
+  color: #475569;
+  line-height: 1.45;
+}
+
+.empty-table-cell {
+  text-align: center !important;
+  color: #64748b !important;
+  padding: 32px 18px !important;
+  font-style: italic;
+  background: #ffffff;
+}
+
+/* --------------------------------------------------------------------------
+   5. LOADING STATE
+   -------------------------------------------------------------------------- */
+.centralized-loading-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 60px 20px;
+  background: #ffffff;
+  border-radius: 14px;
+  border: 1px solid #e2e8f0;
+  color: #64748b;
+  font-size: 0.95rem;
+  font-weight: 500;
+  gap: 16px;
+}
+
+.loading-spinner {
+  width: 36px;
+  height: 36px;
+  border: 3px solid #e2e8f0;
+  border-top-color: #2563eb;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}

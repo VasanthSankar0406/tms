@@ -11,7 +11,17 @@ const deviceRoutes = require('./routes/device');
 const attendanceRoutes = require('./routes/attendance');
 const insuranceRoutes = require('./routes/insurance');
 const path = require('path');
-require('dotenv').config({ path: path.join(__dirname, '.env') });
+const fs = require('fs');
+
+const backendEnv = path.join(__dirname, '.env');
+const rootEnv = path.resolve(__dirname, '../../.env');
+if (fs.existsSync(backendEnv)) {
+    require('dotenv').config({ path: backendEnv });
+} else if (fs.existsSync(rootEnv)) {
+    require('dotenv').config({ path: rootEnv });
+} else {
+    require('dotenv').config();
+}
 
 const app = express();
 
@@ -132,8 +142,9 @@ connection.connect((err) => {
     } else {
         console.log('Connected to MySQL database successfully');
         ensureTravellerSchema(connection)
+            .then(() => ensureDelayMonitoringSchema(connection))
             .then(() => {
-                console.log('Traveller schema ready');
+                console.log('Traveller & Delay Monitoring schemas ready');
                 startHttpServer();
             })
             .catch((e) => {
@@ -144,9 +155,13 @@ connection.connect((err) => {
 });
 
 app.locals.connection = connection;
+app.locals.io = io;
 
 const busLookupRoutes = require('./routes/busLookup');
 const feesAndFleetRoutes = require('./routes/feesAndFleet');
+const emergencyRouteRoutes = require('./routes/emergencyRoute');
+const delayMonitoringRoutes = require('./routes/delayMonitoring');
+const { ensureDelayMonitoringSchema } = require('./models/delayMonitoringSchema');
 
 app.use('/', authRoutes);
 app.use('/', routeRoutes);
@@ -157,6 +172,8 @@ app.use('/', attendanceRoutes);
 app.use('/', insuranceRoutes);
 app.use('/', busLookupRoutes);
 app.use('/', feesAndFleetRoutes);
+app.use('/', emergencyRouteRoutes);
+app.use('/', delayMonitoringRoutes);
 
 app.get('/api/health', (req, res) => {
     res.json({ status: 'ok', message: 'Backend is running' });
