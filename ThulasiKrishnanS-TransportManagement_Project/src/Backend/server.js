@@ -47,6 +47,9 @@ app.use(express.json({ limit: '10mb' }));
 // privacy-notice routes (see PUBLIC_ROUTES in authToken.js).
 const { requireAuth, verifyToken } = require('./authToken');
 app.use(requireAuth);
+// Every signed-in request must match a route allowed for the user's role (accessPolicy.js).
+const { enforceRolePolicy } = require('./accessPolicy');
+app.use(enforceRolePolicy);
 
 const ensureTravellerSchema = async (dbConnection) => {
     const promiseConnection = dbConnection.promise();

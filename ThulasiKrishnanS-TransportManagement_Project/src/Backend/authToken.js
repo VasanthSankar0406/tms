@@ -149,6 +149,8 @@ function tokenFrom(req) {
     return null;
 }
 
+const isPublicRoute = (req) => PUBLIC_ROUTES.some((r) => r.method === req.method && r.path.test(req.path));
+
 /** Require a valid login token on every route except PUBLIC_ROUTES. Sets req.user. */
 function requireAuth(req, res, next) {
     if (req.method === 'OPTIONS') return next();
@@ -157,7 +159,7 @@ function requireAuth(req, res, next) {
         req.user = user;
         return next();
     }
-    if (PUBLIC_ROUTES.some((r) => r.method === req.method && r.path.test(req.path))) return next();
+    if (isPublicRoute(req)) return next();
     return res.status(401).json({ success: false, message: 'Please log in again.', code: 'AUTH_REQUIRED' });
 }
 
@@ -176,5 +178,6 @@ module.exports = {
     recordLoginFailure,
     clearLoginFailures,
     requireAuth,
-    requireRole
+    requireRole,
+    isPublicRoute
 };
