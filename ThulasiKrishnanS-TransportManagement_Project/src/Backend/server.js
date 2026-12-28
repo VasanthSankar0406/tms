@@ -130,36 +130,38 @@ const requireAdmin = (req, res, next) => {
     next();
 };
 
-// Database connection
-const connection = mysql.createConnection({
-    host: process.env.DB_HOST || 'localhost',
-    user: process.env.DB_USER || 'root',
-    password: process.env.DB_PASSWORD || '',
-    database: process.env.DB_NAME || 'transport',
-    port: process.env.DB_PORT || 3306
-});
+// Database connection and HTTP listening happen in start(), so tests can load the app
+// without a database (they set app.locals.connection themselves).
+function start() {
+    const connection = mysql.createConnection({
+        host: process.env.DB_HOST || 'localhost',
+        user: process.env.DB_USER || 'root',
+        password: process.env.DB_PASSWORD || '',
+        database: process.env.DB_NAME || 'transport',
+        port: process.env.DB_PORT || 3306
+    });
+    app.locals.connection = connection;
 
-// Test database connection
-connection.connect((err) => {
-    if (err) {
-        console.error('MySQL connection failed; backend will not start:', err.message);
-        process.exit(1);
-    } else {
-        console.log('Connected to MySQL database successfully');
-        ensureTravellerSchema(connection)
-            .then(() => ensureDelayMonitoringSchema(connection))
-            .then(() => {
-                console.log('Traveller & Delay Monitoring schemas ready');
-                startHttpServer();
-            })
-            .catch((e) => {
-                console.error('Schema error; backend will not start:', e.message);
-                process.exit(1);
-            });
-    }
-});
+    connection.connect((err) => {
+        if (err) {
+            console.error('MySQL connection failed; backend will not start:', err.message);
+            process.exit(1);
+        } else {
+            console.log('Connected to MySQL database successfully');
+            ensureTravellerSchema(connection)
+                .then(() => ensureDelayMonitoringSchema(connection))
+                .then(() => {
+                    console.log('Traveller & Delay Monitoring schemas ready');
+                    startHttpServer();
+                })
+                .catch((e) => {
+                    console.error('Schema error; backend will not start:', e.message);
+                    process.exit(1);
+                });
+        }
+    });
+}
 
-app.locals.connection = connection;
 app.locals.io = io;
 
 const busLookupRoutes = require('./routes/busLookup');
@@ -560,6 +562,7 @@ io.on('connection', (socket) => {
         }
 
         // Save to database - first check if record exists, then update or insert
+        const connection = app.locals.connection;
         const checkQuery = 'SELECT id FROM bus_location WHERE vehicleid = ? ORDER BY timestamp DESC LIMIT 1';
         connection.query(checkQuery, [data.busId], (checkError, checkResults) => {
           if (checkError) {
@@ -615,3 +618,7 @@ function startHttpServer() {
         console.log(`Server running on port ${PORT} and accessible at http://0.0.0.0:${PORT}`);
     });
 }
+
+if (require.main === module) start();
+
+module.exports = { app, server, io, start };

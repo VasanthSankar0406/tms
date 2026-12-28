@@ -51,5 +51,24 @@
       "last 1 firefox version",
       "last 1 safari version"
     ]
+  },
+  "devDependencies": {
+    "@testing-library/dom": "^10.4.0",
+    "@testing-library/jest-dom": "^6.6.3",
+    "@testing-library/react": "^16.3.0"
+  },
+  "jest": {
+    "testMatch": [
+      "<rootDir>/src/*.{spec,test}.{js,jsx}",
+      "<rootDir>/src/Frontend/**/*.{spec,test}.{js,jsx}"
+    ],
+    "moduleNameMapper": {
+      "^react-router-dom$": "<rootDir>/node_modules/react-router-dom/dist/index.js",
+      "^react-router/dom$": "<rootDir>/node_modules/react-router/dist/development/dom-export.js",
+      "^react-router$": "<rootDir>/node_modules/react-router/dist/development/index.js"
+    },
+    "transformIgnorePatterns": [
+      "node_modules/(?!(axios|leaflet|react-leaflet|@react-leaflet|lucide-react|react-icons)/)"
+    ]
   }
 }
