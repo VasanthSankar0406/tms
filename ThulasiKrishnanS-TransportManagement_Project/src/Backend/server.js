@@ -1,6 +1,6 @@
 const express = require('express');
 const cors = require('cors');
-const mysql = require('mysql2');
+const { createDatabase } = require('./dbPool');
 const http = require('http');
 const socketIo = require('socket.io');
 const authRoutes = require('./routes/auth');
@@ -133,26 +133,30 @@ const requireAdmin = (req, res, next) => {
     next();
 };
 
-// Database connection and HTTP listening happen in start(), so tests can load the app
+// Database pool and HTTP listening happen in start(), so tests can load the app
 // without a database (they set app.locals.connection themselves).
+// app.locals.connection holds a connection POOL (dbPool.js, finding F23): plain queries
+// work as before; transactions must use withTransaction() from dbPool.js.
 function start() {
-    const connection = mysql.createConnection({
+    const pool = createDatabase({
         host: process.env.DB_HOST || 'localhost',
         user: process.env.DB_USER || 'root',
         password: process.env.DB_PASSWORD || '',
         database: process.env.DB_NAME || 'transport',
         port: process.env.DB_PORT || 3306
     });
-    app.locals.connection = connection;
+    app.locals.connection = pool;
 
-    connection.connect((err) => {
+    // Check the database is reachable before listening.
+    pool.getConnection((err, probe) => {
         if (err) {
             console.error('MySQL connection failed; backend will not start:', err.message);
             process.exit(1);
         } else {
+            probe.release();
             console.log('Connected to MySQL database successfully');
-            ensureTravellerSchema(connection)
-                .then(() => ensureDelayMonitoringSchema(connection))
+            ensureTravellerSchema(pool)
+                .then(() => ensureDelayMonitoringSchema(pool))
                 .then(() => {
                     console.log('Traveller & Delay Monitoring schemas ready');
                     startHttpServer();

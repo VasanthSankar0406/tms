@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const internshipStore = require('../internshipStore');
+const { withTransaction } = require('../dbPool');
 
 // Students away on Internship / Placement / Industrial Visit are reported as
 // "on_duty" instead of "absent". This is worked out when attendance is read
@@ -95,7 +96,7 @@ router.get('/getAttendance/:routeid/:date', (req, res) => {
 });
 
 // Mark attendance for students
-router.post('/markAttendance', (req, res) => {
+router.post('/markAttendance', async (req, res) => {
     const { attendanceData, markedBy } = req.body;
 
     if (!attendanceData || !Array.isArray(attendanceData) || !markedBy) {
@@ -105,74 +106,41 @@ router.post('/markAttendance', (req, res) => {
         });
     }
 
-    const connection = req.app.locals.connection;
-    const today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD format
-
-    // Use transaction to ensure atomicity
-    connection.beginTransaction((err) => {
-        if (err) {
-            console.error('Transaction error:', err);
-            return res.status(500).json({
-                success: false,
-                message: 'Database error'
-            });
-        }
-
-        let completed = 0;
-        const total = attendanceData.length;
-
-        if (total === 0) {
-            connection.rollback(() => {
-                return res.status(400).json({
-                    success: false,
-                    message: 'No attendance data provided'
-                });
-            });
-            return;
-        }
-
-        attendanceData.forEach(({ rollno, status: requestedStatus }) => {
-            // The attendance.status column only allows present/absent; On Duty is
-            // derived from internship dates when attendance is read back.
-            const status = requestedStatus === 'on_duty' ? 'absent' : requestedStatus;
-            const query = `
-                INSERT INTO attendance (rollno, attendance_date, status, marked_by)
-                VALUES (?, ?, ?, ?)
-                ON DUPLICATE KEY UPDATE status = VALUES(status), marked_by = VALUES(marked_by), timestamp = CURRENT_TIMESTAMP
-            `;
-
-            connection.query(query, [rollno, today, status, markedBy], (err, results) => {
-                if (err) {
-                    console.error('Database error:', err);
-                    return connection.rollback(() => {
-                        return res.status(500).json({
-                            success: false,
-                            message: 'Database error'
-                        });
-                    });
-                }
-
-                completed++;
-                if (completed === total) {
-                    connection.commit((err) => {
-                        if (err) {
-                            console.error('Commit error:', err);
-                            return connection.rollback(() => {
-                                return res.status(500).json({
-                                    success: false,
-                                    message: 'Database error'
-                                });
-                            });
-                        }
-
-                        return res.json({
-                            success: true,
-                            message: 'Attendance marked successfully'
-                        });
-                    });
-                }
-            });
+    if (attendanceData.length === 0) {
+        return res.status(400).json({
+            success: false,
+            message: 'No attendance data provided'
         });
+    }
+
+    const today = new Date().toISOString().split('T')[0]; // YYYY-MM-DD format
+    const query = `
+        INSERT INTO attendance (rollno, attendance_date, status, marked_by)
+        VALUES (?, ?, ?, ?)
+        ON DUPLICATE KEY UPDATE status = VALUES(status), marked_by = VALUES(marked_by), timestamp = CURRENT_TIMESTAMP
+    `;
+
+    // All rows are saved together on one pooled connection, or none are (F23, F24).
+    try {
+        await withTransaction(req.app.locals.connection, async (connection) => {
+            for (const { rollno, status: requestedStatus } of attendanceData) {
+                // The attendance.status column only allows present/absent; On Duty is
+                // derived from internship dates when attendance is read back.
+                const status = requestedStatus === 'on_duty' ? 'absent' : requestedStatus;
+                await connection.promise().query(query, [rollno, today, status, markedBy]);
+            }
+        });
+    } catch (err) {
+        console.error('Attendance save error:', err.message);
+        return res.status(500).json({
+            success: false,
+            message: 'Database error'
+        });
+    }
+
+    return res.json({
+        success: true,
+        message: 'Attendance marked successfully'
     });
 });
 

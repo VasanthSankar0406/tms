@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { listRecords, getRecord, saveRecord, updateRecord, deleteRecord, saveNotification } = require('../dbRecords');
+const { withTransaction } = require('../dbPool');
 
 const normalize = (value) => String(value || '').trim().toLowerCase();
 const like = (value) => `%${String(value || '').trim()}%`;
@@ -215,13 +216,13 @@ router.post('/api/breakdown-replacement', async (req, res) => {
         if (!spare) return res.status(409).json({ success: false, message: 'No unassigned spare vehicle is available' });
         const [routes] = await connection.promise().query('SELECT routename FROM route WHERE routeid = ? LIMIT 1', [brokenBus.routeid]);
         const [travellers] = await connection.promise().query('SELECT name, rollno, phoneno FROM traveller WHERE routeid = ?', [brokenBus.routeid]);
-        await connection.promise().beginTransaction();
-        try {
-            await connection.promise().query('UPDATE vehicle SET routeid = ? WHERE vehicleid = ?', [brokenBus.routeid, spare.vehicleid]);
-            await saveRecord(connection, 'vehicle_status', brokenBus.vehicleid, { vehicleid: brokenBus.vehicleid, status: 'Broken Down' });
-            await saveRecord(connection, 'vehicle_status', spare.vehicleid, { vehicleid: spare.vehicleid, status: 'In Service (Replacement)' });
+        // The changes are saved together on one pooled connection, or none are (F23).
+        const { notification } = await withTransaction(connection, async (tx) => {
+            await tx.promise().query('UPDATE vehicle SET routeid = ? WHERE vehicleid = ?', [brokenBus.routeid, spare.vehicleid]);
+            await saveRecord(tx, 'vehicle_status', brokenBus.vehicleid, { vehicleid: brokenBus.vehicleid, status: 'Broken Down' });
+            await saveRecord(tx, 'vehicle_status', spare.vehicleid, { vehicleid: spare.vehicleid, status: 'In Service (Replacement)' });
             const message = `Bus ${brokenBus.vehicleid} (${brokenBus.registrationno}) on route ${brokenBus.routeid || 'N/A'} reported a breakdown (${reason || 'Technical issue'}). Replacement bus ${spare.vehicleid} (${spare.registrationno}) is assigned.`;
-            const notification = await saveRecord(connection, 'bus_change_notification', `change-${Date.now()}`, {
+            const notification = await saveRecord(tx, 'bus_change_notification', `change-${Date.now()}`, {
                 broken_vehicleid: String(brokenBus.vehicleid),
                 broken_reg: brokenBus.registrationno,
                 routeid: brokenBus.routeid,
@@ -240,7 +241,7 @@ router.post('/api/breakdown-replacement', async (req, res) => {
                 affectedPassengersCount: travellers.length
             });
             for (const passenger of travellers) {
-                await saveNotification(connection, {
+                await saveNotification(tx, {
                     recipient: `${passenger.name} (${passenger.phoneno || passenger.rollno})`,
                     channel: 'Email & SMS',
                     subject: `Bus replacement notice - route ${brokenBus.routeid || 'N/A'}`,
@@ -251,12 +252,9 @@ router.post('/api/breakdown-replacement', async (req, res) => {
                     routeid: brokenBus.routeid
                 });
             }
-            await connection.promise().commit();
-            res.json({ success: true, message: `Bus ${brokenBus.vehicleid} marked broken down; replacement bus ${spare.vehicleid} assigned.`, replacementBus: spare, affectedPassengersCount: travellers.length, notification: { ...notification, routename: routes[0]?.routename } });
-        } catch (error) {
-            await connection.promise().rollback();
-            throw error;
-        }
+            return { notification };
+        });
+        res.json({ success: true, message: `Bus ${brokenBus.vehicleid} marked broken down; replacement bus ${spare.vehicleid} assigned.`, replacementBus: spare, affectedPassengersCount: travellers.length, notification: { ...notification, routename: routes[0]?.routename } });
     } catch (error) { fail(res, error); }
 });
 
