@@ -38,3 +38,6 @@ set('DRIVER_PASSWORD', '');
 set('EMAIL_USER', '');
 set('EMAIL_PASS', '');
 set('FAST2SMS_API_KEY', '');
+
+// The trip simulator is off unless a test turns it on (owner decision Q7).
+set('ENABLE_TRIP_SIMULATOR', '');

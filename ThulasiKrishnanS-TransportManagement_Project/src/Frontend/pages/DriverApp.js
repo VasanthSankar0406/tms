@@ -20,6 +20,10 @@ import { API_URL, SOCKET_URL } from '../config';
 import { connectSocket } from '../auth';
 import '../styles/DriverApp.css';
 
+// The GPS simulator is for development only (owner decision Q7). The server refuses it unless
+// ENABLE_TRIP_SIMULATOR=true; the button shows only when REACT_APP_ENABLE_TRIP_SIMULATOR=true.
+const SIMULATOR_ENABLED = process.env.REACT_APP_ENABLE_TRIP_SIMULATOR === 'true';
+
 const DriverApp = () => {
   const navigate = useNavigate();
 
@@ -399,20 +403,22 @@ const DriverApp = () => {
             </div>
           )}
 
-          <button
-            type="button"
-            className="btn-toggle-sim"
-            onClick={() => setShowSimPanel(!showSimPanel)}
-            title="Toggle GPS Simulation Suite"
-          >
-            <FaFlask />
-            <span>{showSimPanel ? 'Hide Sim' : 'Simulate GPS'}</span>
-          </button>
+          {SIMULATOR_ENABLED && (
+            <button
+              type="button"
+              className="btn-toggle-sim"
+              onClick={() => setShowSimPanel(!showSimPanel)}
+              title="Toggle GPS Simulation Suite"
+            >
+              <FaFlask />
+              <span>{showSimPanel ? 'Hide Sim' : 'Simulate GPS'}</span>
+            </button>
+          )}
         </div>
       </div>
 
       {/* Simulation Control Panel */}
-      {showSimPanel && (
+      {SIMULATOR_ENABLED && showSimPanel && (
         <div className="driver-sim-panel">
           <div className="sim-panel-header">
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>

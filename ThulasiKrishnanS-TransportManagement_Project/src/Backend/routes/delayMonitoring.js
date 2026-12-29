@@ -1031,6 +1031,11 @@ router.put('/api/delay-monitoring/notification/:id/read', async (req, res) => {
  * Testing & Verification: Advance bus to next stop or custom coordinates with specified delay
  */
 router.post('/api/delay-monitoring/simulate-step', async (req, res) => {
+  // Development only (owner decision Q7, finding F29): refused unless the server setting
+  // ENABLE_TRIP_SIMULATOR=true is on. Never turn it on in a deployed system.
+  if (process.env.ENABLE_TRIP_SIMULATOR !== 'true') {
+    return res.status(404).json({ success: false, message: 'The trip simulator is turned off on this server.' });
+  }
   const connection = req.app.locals.connection;
   const io = req.app.locals.io;
   const { trip_id, stop_index, add_delay_minutes = 0, latitude, longitude, speed = 35 } = req.body;
