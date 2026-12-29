@@ -351,14 +351,15 @@ const BusFeesManagement = ({ initialTab = "all" }) => {
 
         if (
           !window.confirm(
-            `Import this spreadsheet with ${formatted.length} student records? Travellers missing from the file will be updated accordingly.`
+            `Import this spreadsheet with ${formatted.length} student records? Each listed student's payment is recorded up to the paid amount in the file. Students not in the file are not changed.`
           )
         ) {
           return;
         }
 
         const res = await axios.post(`${API_URL}/api/bus-fees/reconcile-paid-list`, {
-          records: formatted
+          records: formatted,
+          request_id: newPaymentRequestId()
         });
         showFlash(
           res.data.message || `Paid list processed for ${formatted.length} students.`,
@@ -368,8 +369,16 @@ const BusFeesManagement = ({ initialTab = "all" }) => {
         fetchFees();
       } catch (err) {
         console.error("Excel import error", err);
+        // The server lists every row with a problem; show the first few so they can be fixed in the file.
+        const problems = Array.isArray(err.response?.data?.errors) ? err.response.data.errors : [];
+        const details = problems
+          .slice(0, 5)
+          .map((p) => `Row ${p.row}${p.rollno ? ` (${p.rollno})` : ""}: ${p.problem}`)
+          .join(" ");
         showFlash(
-          err.response?.data?.message || "Could not process this paid-student spreadsheet.",
+          [err.response?.data?.message || "Could not process this paid-student spreadsheet.", details, problems.length > 5 ? `…and ${problems.length - 5} more.` : ""]
+            .filter(Boolean)
+            .join(" "),
           "danger"
         );
       }

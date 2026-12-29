@@ -6,7 +6,7 @@
 'use strict';
 const request = require('supertest');
 const { loadApp } = require('./helpers/app');
-const { fakePool } = require('./helpers/fakePool');
+const { feeDatabase: makeFeeDatabase } = require('./helpers/feeDatabase');
 const { issueToken } = require('../authToken');
 
 const { app, server, io } = loadApp();
@@ -15,79 +15,13 @@ afterAll(() => { io.close(); server.close(); });
 const adminToken = issueToken({ sub: 'admin@example.test', role: 'admin', name: 'admin@example.test' }).token;
 const driverToken = issueToken({ sub: 'TEST-D01', role: 'driver', name: 'Test Driver One', vehicleId: 'TEST-BUS-01' }).token;
 
-const pause = () => new Promise((r) => setImmediate(r));
-const dup = () => Object.assign(new Error('Duplicate entry'), { code: 'ER_DUP_ENTRY' });
-
-/**
- * In-memory app_records with InnoDB-like behaviour that matters here:
- * unique (record_type, record_key); SELECT ... FOR UPDATE holds a row lock until commit/rollback;
- * uncommitted inserts/updates are invisible to others and undone on rollback.
- */
-function feeDatabase() {
-    let nextId = 100;
-    const rows = new Map(); // id -> { id, type, key, payload }
-    const put = (type, key, payload) => { const id = nextId++; rows.set(id, { id, type, key, payload: JSON.stringify(payload) }); return id; };
-    const feeId = put('bus_fee', 'TEST-S01', { rollno: 'TEST-S01', student_name: 'Test Student', total_fee: 10000, paid_amount: 0, pending_amount: 10000, status: 'Pending' });
-    const otherFeeId = put('bus_fee', 'TEST-S02', { rollno: 'TEST-S02', student_name: 'Test Student Two', total_fee: 8000, paid_amount: 0, pending_amount: 8000, status: 'Pending' });
-
-    const locks = new Map(); // row id -> owner connection
-    const waiters = [];
-    const pending = new Map(); // connection -> list of undo functions
-    const undo = (conn, fn) => { if (!pending.has(conn)) pending.set(conn, []); pending.get(conn).push(fn); };
-    const releaseLocks = (conn) => {
-        for (const [id, owner] of locks) if (owner === conn) locks.delete(id);
-        waiters.splice(0).forEach((w) => w());
-    };
-    const lock = async (id, conn) => {
-        while (locks.has(id) && locks.get(id) !== conn) await new Promise((r) => waiters.push(r));
-        locks.set(id, conn);
-    };
-    const onTransaction = (conn, action) => {
-        if (action === 'rollback') (pending.get(conn) || []).reverse().forEach((fn) => fn());
-        if (action === 'commit' || action === 'rollback') { pending.delete(conn); releaseLocks(conn); }
-    };
-    const row = (r) => r && { id: r.id, record_key: r.key, payload: r.payload };
-
-    const respond = async (sql, params, conn) => {
-        const q = sql.replace(/\s+/g, ' ').trim();
-        await pause();
-        let m;
-        if ((m = /^SELECT id, record_key, payload FROM app_records WHERE id = \? AND record_type = \? LIMIT 1( FOR UPDATE)?$/.exec(q))) {
-            const r = rows.get(Number(params[0]));
-            if (m[1] && r) await lock(r.id, conn);
-            return [r && r.type === params[1] ? [row(r)] : []];
-        }
-        if (/^SELECT id, record_key, payload FROM app_records WHERE record_type = \? AND record_key = \? LIMIT 1$/.test(q)) {
-            const r = [...rows.values()].find((x) => x.type === params[0] && x.key === String(params[1]));
-            return [r ? [row(r)] : []];
-        }
-        if (/^INSERT INTO app_records \(record_type, record_key, payload\) VALUES \(\?, \?, \?\)$/.test(q)) {
-            if ([...rows.values()].some((x) => x.type === params[0] && x.key === String(params[1]))) throw dup();
-            const id = put(params[0], params[1], JSON.parse(params[2]));
-            undo(conn, () => rows.delete(id));
-            return [{ affectedRows: 1, insertId: id }];
-        }
-        if (/^INSERT INTO app_records \(record_type, record_key, payload\) VALUES \(\?, \?, \?\) ON DUPLICATE KEY UPDATE/.test(q)) {
-            const existing = [...rows.values()].find((x) => x.type === params[0] && x.key === String(params[1]));
-            if (existing) existing.payload = params[2]; else put(params[0], params[1], JSON.parse(params[2]));
-            return [{ affectedRows: 1 }];
-        }
-        if ((m = /^UPDATE app_records SET payload = \? WHERE id = \? AND record_type = \?$/.exec(q))) {
-            const r = rows.get(Number(params[1]));
-            if (!r || r.type !== params[2]) return [{ affectedRows: 0 }];
-            const before = r.payload;
-            r.payload = params[0];
-            undo(conn, () => { r.payload = before; });
-            return [{ affectedRows: 1 }];
-        }
-        throw new Error(`fee test database: unexpected query: ${q}`);
-    };
-    const { pool } = fakePool(respond, { onTransaction });
-    app.locals.connection = pool;
-    const fee = (id = feeId) => JSON.parse(rows.get(id).payload);
-    const payments = () => [...rows.values()].filter((x) => x.type === 'bus_fee_payment').map((x) => ({ key: x.key, ...JSON.parse(x.payload) }));
-    return { feeId, otherFeeId, fee, payments };
-}
+// Two invented students with a pending fee (in-memory store with row locks, see helper).
+const feeDatabase = () => makeFeeDatabase(app, {
+    fees: [
+        { rollno: 'TEST-S01', student_name: 'Test Student', total_fee: 10000 },
+        { rollno: 'TEST-S02', student_name: 'Test Student Two', total_fee: 8000 }
+    ]
+});
 
 let seq = 0;
 const newRequestId = () => `test-request-${Date.now()}-${++seq}`;
