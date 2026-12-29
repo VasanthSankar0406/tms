@@ -4,6 +4,7 @@ const {
     listRecords, getRecord, saveRecord, updateRecord, deleteRecord, saveNotification
 } = require('../dbRecords');
 const internshipStore = require('../internshipStore');
+const { withTransaction } = require('../dbPool');
 
 const normalize = (value) => String(value || '').trim().toLowerCase();
 const todayString = () => {
@@ -274,32 +275,103 @@ router.post('/api/bus-fees/reconcile-paid-list', async (req, res) => {
     } catch (error) { fail(res, error); }
 });
 
+// Record one fee payment (admin only, see accessPolicy.js). Finding F17, owner decision Q3:
+// payments are recorded here through a ledger. Each payment:
+//  - is a whole number of rupees, more than 0 and not more than the pending balance;
+//  - carries a request_id chosen by the browser, so a double submit or retry is recorded once;
+//  - locks the student's fee record (SELECT ... FOR UPDATE) for the whole transaction, so two
+//    payments at the same moment are both counted and cannot together exceed the balance;
+//  - is kept as its own 'bus_fee_payment' entry (never overwritten) with who recorded it.
+const PAYMENT_MODES = ['UPI / GPay', 'Net Banking', 'Cash', 'Demand Draft', 'Credit / Debit Card'];
+const MAX_PAYMENT = 10000000; // rupees; far above any bus fee, stops typing mistakes
+const REQUEST_ID = /^[A-Za-z0-9_-]{8,100}$/;
+
+class PaymentRefused extends Error {
+    constructor(status, message) { super(message); this.status = status; }
+}
+
+const parsePayload = (row) => (typeof row.payload === 'string' ? JSON.parse(row.payload) : row.payload);
+
 router.post('/api/bus-fees/pay', async (req, res) => {
-    const { id, amount, payment_mode, notes } = req.body || {};
+    const { id, amount, payment_mode, notes, request_id } = req.body || {};
     const payAmount = Number(amount);
-    if (!Number.isFinite(payAmount) || payAmount <= 0) return res.status(400).json({ success: false, message: 'Payment amount must be greater than zero' });
+    const mode = payment_mode === undefined || payment_mode === null || payment_mode === '' ? 'Cash' : String(payment_mode);
+    if (!/^\d+$/.test(String(id ?? ''))) return res.status(400).json({ success: false, message: 'Fee record ID is required' });
+    if (!Number.isInteger(payAmount) || payAmount <= 0 || payAmount > MAX_PAYMENT) {
+        return res.status(400).json({ success: false, message: 'Payment amount must be a whole number of rupees greater than zero' });
+    }
+    if (!PAYMENT_MODES.includes(mode)) return res.status(400).json({ success: false, message: 'Unknown payment mode' });
+    if (!REQUEST_ID.test(String(request_id ?? ''))) {
+        return res.status(400).json({ success: false, message: 'Please reload the page and try again (missing payment request ID).' });
+    }
+    const paymentNotes = notes === undefined || notes === null ? null : String(notes).slice(0, 500);
+
     try {
-        const connection = connectionOf(req);
-        const fee = await recordById(connection, 'bus_fee', id);
-        if (!fee) return res.status(404).json({ success: false, message: 'Fee record not found' });
-        const totalFee = Number(fee.total_fee || 0);
-        const paidAmount = Number(fee.paid_amount || 0) + payAmount;
-        const pending = Math.max(0, totalFee - paidAmount);
-        const receipt = `REC-${new Date().getFullYear()}-${String(Date.now()).slice(-7)}`;
-        const updated = {
-            ...fee, paid_amount: paidAmount, pending_amount: pending,
-            status: pending === 0 ? 'Paid' : 'Partial', payment_mode: payment_mode || 'Cash',
-            receipt_no: receipt, last_payment_date: todayString(), last_payment_notes: notes || null
-        };
-        await updateRecord(connection, 'bus_fee', id, updated);
-        await saveNotification(connection, {
-            recipient: `${fee.student_name || fee.rollno} (${fee.phoneno || 'no phone'})`, channel: 'Payment receipt',
-            subject: `Payment receipt ${receipt}`,
-            message: `Payment of ${payAmount} recorded. Remaining balance: ${pending}. Receipt: ${receipt}.`,
-            status: 'Queued', sent_at: new Date().toISOString()
+        const result = await withTransaction(connectionOf(req), async (tx) => {
+            const db = tx.promise();
+            const [feeRows] = await db.query(
+                'SELECT id, record_key, payload FROM app_records WHERE id = ? AND record_type = ? LIMIT 1 FOR UPDATE',
+                [Number(id), 'bus_fee']
+            );
+            if (!feeRows.length) throw new PaymentRefused(404, 'Fee record not found');
+            const fee = parsePayload(feeRows[0]);
+
+            // Same request again (double click, retry): answer with the payment already recorded.
+            const [previous] = await db.query(
+                'SELECT id, record_key, payload FROM app_records WHERE record_type = ? AND record_key = ? LIMIT 1',
+                ['bus_fee_payment', String(request_id)]
+            );
+            if (previous.length) {
+                const earlier = parsePayload(previous[0]);
+                if (Number(earlier.fee_id) !== Number(id)) throw new PaymentRefused(409, 'This payment request was already used for another student.');
+                return { duplicate: true, receipt: earlier.receipt_no, fee };
+            }
+
+            const totalFee = Number(fee.total_fee || 0);
+            const paidBefore = Number(fee.paid_amount || 0);
+            const balanceBefore = Math.max(0, totalFee - paidBefore);
+            if (payAmount > balanceBefore) {
+                throw new PaymentRefused(400, `The amount is more than the pending balance (${balanceBefore}).`);
+            }
+            const balanceAfter = balanceBefore - payAmount;
+            const recordedAt = new Date().toISOString();
+            const entry = {
+                fee_id: Number(id), rollno: fee.rollno || feeRows[0].record_key, amount: payAmount,
+                payment_mode: mode, notes: paymentNotes, recorded_by: String(req.user.sub), recorded_at: recordedAt,
+                balance_before: balanceBefore, balance_after: balanceAfter
+            };
+            const [inserted] = await db.query(
+                'INSERT INTO app_records (record_type, record_key, payload) VALUES (?, ?, ?)',
+                ['bus_fee_payment', String(request_id), JSON.stringify(entry)]
+            );
+            const receipt = `REC-${recordedAt.slice(0, 4)}-${String(inserted.insertId).padStart(6, '0')}`;
+            await updateRecord(tx, 'bus_fee_payment', inserted.insertId, { ...entry, receipt_no: receipt });
+
+            const updated = {
+                ...fee, paid_amount: paidBefore + payAmount, pending_amount: balanceAfter,
+                status: balanceAfter === 0 ? 'Paid' : 'Partial', payment_mode: mode,
+                receipt_no: receipt, last_payment_date: todayString(), last_payment_notes: paymentNotes
+            };
+            await updateRecord(tx, 'bus_fee', Number(id), updated);
+            await saveNotification(tx, {
+                recipient: `${fee.student_name || fee.rollno} (${fee.phoneno || 'no phone'})`, channel: 'Payment receipt',
+                subject: `Payment receipt ${receipt}`,
+                message: `Payment of ${payAmount} recorded. Remaining balance: ${balanceAfter}. Receipt: ${receipt}.`,
+                status: 'Queued', sent_at: recordedAt
+            });
+            return { duplicate: false, receipt, fee: updated };
         });
-        res.json({ success: true, message: `Payment recorded successfully.`, receipt_no: receipt, fee: updated });
-    } catch (error) { fail(res, error); }
+        res.json({
+            success: true,
+            message: result.duplicate ? 'This payment was already recorded.' : 'Payment recorded successfully.',
+            duplicate: result.duplicate, receipt_no: result.receipt, fee: result.fee
+        });
+    } catch (error) {
+        if (error instanceof PaymentRefused) return res.status(error.status).json({ success: false, message: error.message });
+        // Two identical requests at the very same moment: the second hits the unique key.
+        if (error && error.code === 'ER_DUP_ENTRY') return res.status(409).json({ success: false, message: 'This payment is already being recorded. Please refresh.' });
+        fail(res, error);
+    }
 });
 
 router.post('/api/bus-fees/send-reminder', async (req, res) => {

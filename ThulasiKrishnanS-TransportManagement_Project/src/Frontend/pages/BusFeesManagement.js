@@ -28,6 +28,13 @@ import {
 import { API_URL } from "../config";
 import "../styles/BusFeesManagement.css";
 
+// Random ID for one payment form (crypto.getRandomValues also works on plain http, unlike randomUUID).
+const newPaymentRequestId = () => {
+  const bytes = new Uint8Array(16);
+  window.crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+};
+
 const BusFeesManagement = ({ initialTab = "all" }) => {
   const navigate = useNavigate();
 
@@ -69,6 +76,8 @@ const BusFeesManagement = ({ initialTab = "all" }) => {
   const [paymentModal, setPaymentModal] = useState({ open: false, item: null });
   const [payAmount, setPayAmount] = useState("");
   const [payMode, setPayMode] = useState("UPI / GPay");
+  // One ID per opened payment form: the server records a payment once per ID (double click, retry).
+  const [payRequestId, setPayRequestId] = useState("");
   const [payNotes, setPayNotes] = useState("");
   const [isSubmittingPayment, setIsSubmittingPayment] = useState(false);
 
@@ -415,6 +424,7 @@ const BusFeesManagement = ({ initialTab = "all" }) => {
   // 6. Record Fee Payment
   const handleOpenPayment = (item) => {
     setPaymentModal({ open: true, item });
+    setPayRequestId(newPaymentRequestId());
     setPayAmount(
       String(
         Number(item.pending_amount) > 0
@@ -438,7 +448,8 @@ const BusFeesManagement = ({ initialTab = "all" }) => {
         id: paymentModal.item.id,
         amount: Number(payAmount),
         payment_mode: payMode,
-        notes: payNotes
+        notes: payNotes,
+        request_id: payRequestId
       });
 
       showFlash(

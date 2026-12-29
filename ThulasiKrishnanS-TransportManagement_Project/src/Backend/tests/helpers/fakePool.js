@@ -4,7 +4,7 @@
 // recorded in `events` as [connectionName, action, sql?] so tests can see where it ran.
 'use strict';
 
-function makeConnection(name, events, respond, canHoldTransaction) {
+function makeConnection(name, events, respond, canHoldTransaction, onTransaction) {
     const run = (sql, params) => {
         events.push([name, 'query', String(sql).replace(/\s+/g, ' ').trim()]);
         return respond(String(sql), params || [], name); // returns [rows, fields]
@@ -12,6 +12,7 @@ function makeConnection(name, events, respond, canHoldTransaction) {
     const tx = (action) => {
         events.push([name, action]);
         if (!canHoldTransaction) throw new Error(`${action} called on the shared pool`);
+        if (onTransaction) onTransaction(name, action);
     };
     const later = (cb, fn) => setImmediate(() => {
         let out;
@@ -38,13 +39,17 @@ function makeConnection(name, events, respond, canHoldTransaction) {
     };
 }
 
-/** respond(sql, params, connectionName) returns the [rows] (or [result]) a query should give. */
-function fakePool(respond = () => [[]]) {
+/**
+ * respond(sql, params, connectionName) returns the [rows] (or [result]) a query should give;
+ * for promise-style queries it may return a Promise (e.g. to imitate a row lock).
+ * onTransaction(connectionName, 'begin' | 'commit' | 'rollback') is called for pooled connections.
+ */
+function fakePool(respond = () => [[]], { onTransaction } = {}) {
     const events = [];
     let count = 0;
-    const pool = makeConnection('pool', events, respond, false);
+    const pool = makeConnection('pool', events, respond, false, null);
     pool.getConnection = (cb) => {
-        const connection = makeConnection(`conn-${++count}`, events, respond, true);
+        const connection = makeConnection(`conn-${++count}`, events, respond, true, onTransaction);
         connection.release = () => events.push([connection.name, 'release']);
         connection.destroy = () => events.push([connection.name, 'destroy']);
         setImmediate(() => cb(null, connection));
