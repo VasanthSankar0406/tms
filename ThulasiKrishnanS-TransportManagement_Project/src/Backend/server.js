@@ -50,6 +50,9 @@ app.use(requireAuth);
 // Every signed-in request must match a route allowed for the user's role (accessPolicy.js).
 const { enforceRolePolicy } = require('./accessPolicy');
 app.use(enforceRolePolicy);
+// A driver may only use their own staff code, bus, route and trips (driverScope.js).
+const { scopeDriverRequests } = require('./driverScope');
+app.use(scopeDriverRequests);
 
 const ensureTravellerSchema = async (dbConnection) => {
     const promiseConnection = dbConnection.promise();
