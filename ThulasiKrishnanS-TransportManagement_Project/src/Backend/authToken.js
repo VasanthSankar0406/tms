@@ -9,7 +9,8 @@
 //   ADMIN_EMAIL           admin login email
 //   ADMIN_PASSWORD_HASH   scrypt hash from `node scripts/hash_password.js` (preferred), or
 //   ADMIN_PASSWORD        plain password (accepted, but a hash is safer)
-//   DRIVER_PASSWORD_HASH / DRIVER_PASSWORD   shared driver password, same rules
+//   Drivers: each has their own password, created by the admin (driverCredentials.js).
+//   The former shared DRIVER_PASSWORD / DRIVER_PASSWORD_HASH settings are no longer used.
 
 const crypto = require('crypto');
 
@@ -26,12 +27,14 @@ const b64url = (input) => Buffer.from(input).toString('base64url');
 const sign = (data) => crypto.createHmac('sha256', secret).update(data).digest('base64url');
 
 /** Create a signed token: base64url(payload).signature */
-function issueToken({ sub, role, name, vehicleId }) {
+function issueToken({ sub, role, name, vehicleId, mustChangePassword }) {
     const payload = {
         sub: String(sub),
         role,
         name: name || null,
         vehicleId: vehicleId ? String(vehicleId) : null,
+        // A driver signed in with a temporary password may only change it (accessPolicy.js).
+        ...(mustChangePassword ? { mustChangePassword: true } : {}),
         iat: Math.floor(Date.now() / 1000),
         exp: Math.floor(Date.now() / 1000) + TOKEN_HOURS * 3600
     };

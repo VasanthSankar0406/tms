@@ -14,6 +14,11 @@ const ADMIN_AND_DRIVER = ['admin', 'driver'];
 
 // Routes the driver screens use (src/Frontend/pages/Driver*.js, LeaveRequest.js and
 // DriverQuery.js in driver mode, components/DriverLayout.js, privacy components).
+// Only drivers (the admin password is set in .env, not here).
+const DRIVER_ONLY_ROUTES = [
+    'POST /api/auth/change-password',
+];
+
 const DRIVER_ROUTES = [
     'GET /api/auth/me',
     'GET /api/driver/:id',
@@ -44,6 +49,7 @@ const DRIVER_ROUTES = [
 
 // Everything else is for the transport office only.
 const ADMIN_ROUTES = [
+    'POST /api/drivers/:staffcode/password',
     'POST /addRoute', 'POST /addVehicle', 'POST /addPermit', 'POST /addFC', 'POST /addDriver', 'POST /addTraveller',
     'GET /getRoute', 'GET /getRouteByCity',
     'GET /count/vehicle', 'GET /count/route', 'GET /count/traveller', 'GET /count/driver', 'GET /count/stage',
@@ -95,6 +101,7 @@ const ADMIN_ROUTES = [
 ];
 
 const POLICY = new Map([
+    ...DRIVER_ONLY_ROUTES.map((key) => [key, ['driver']]),
     ...DRIVER_ROUTES.map((key) => [key, ADMIN_AND_DRIVER]),
     ...ADMIN_ROUTES.map((key) => [key, ADMIN]),
 ]);
@@ -114,6 +121,8 @@ const COMPILED = [...POLICY.entries()]
         return { key, method, regex: toRegExp(routePath), roles };
     });
 
+const PASSWORD_CHANGE_ROUTES = ['GET /api/auth/me', 'POST /api/auth/change-password'];
+
 function rolesFor(method, requestPath) {
     const entry = COMPILED.find((e) => e.method === method && e.regex.test(requestPath));
     return entry ? entry.roles : null;
@@ -124,6 +133,10 @@ function enforceRolePolicy(req, res, next) {
     if (req.method === 'OPTIONS' || isPublicRoute(req)) return next();
     if (!req.user) return res.status(401).json({ success: false, message: 'Please log in again.', code: 'AUTH_REQUIRED' });
     const method = req.method === 'HEAD' ? 'GET' : req.method;
+    // Signed in with a temporary password: only "who am I" and changing the password (finding F3).
+    if (req.user.mustChangePassword && !PASSWORD_CHANGE_ROUTES.includes(`${method} ${req.path.replace(/\/$/, '')}`)) {
+        return res.status(403).json({ success: false, message: 'Please change your password first.', code: 'PASSWORD_CHANGE_REQUIRED' });
+    }
     const roles = rolesFor(method, req.path);
     if (roles && roles.includes(req.user.role)) return next();
     return res.status(403).json({ success: false, message: 'You do not have access to this.' });

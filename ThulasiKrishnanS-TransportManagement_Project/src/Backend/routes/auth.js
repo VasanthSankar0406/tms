@@ -7,10 +7,11 @@ const {
     recordLoginFailure,
     clearLoginFailures
 } = require('../authToken');
+const { checkDriverPassword, setTemporaryPassword, newPasswordProblem, changePassword } = require('../driverCredentials');
 
 // Credentials come only from .env (never from source code):
 //   ADMIN_EMAIL + ADMIN_PASSWORD_HASH (or ADMIN_PASSWORD)
-//   DRIVER_PASSWORD_HASH (or DRIVER_PASSWORD) — shared by drivers until per-driver passwords exist
+//   Drivers: their own password, created by the admin (driverCredentials.js)
 router.post('/login', (req, res) => {
     const { username, password, role } = req.body || {};
 
@@ -55,41 +56,43 @@ router.post('/login', (req, res) => {
         return res.status(401).json({ success: false, message: 'Invalid admin credentials' });
     }
 
-    // Driver login
+    // Driver login: each driver's own password (driverCredentials.js, finding F3).
     if (role === 'driver') {
-        const passwordConfig = { hash: process.env.DRIVER_PASSWORD_HASH, plain: process.env.DRIVER_PASSWORD };
-        if (!passwordConfig.hash && !passwordConfig.plain) {
-            console.error('[auth] Driver login is not configured: set DRIVER_PASSWORD_HASH (or DRIVER_PASSWORD) in .env');
-            return res.status(503).json({ success: false, message: 'Driver login is not configured on the server.' });
-        }
-
-        const connection = req.app.locals.connection;
-        connection.query('SELECT staffcode, staffname, vehicleid FROM driver WHERE staffcode = ?', [String(username).trim()], (err, results) => {
-            if (err) {
-                console.error('Driver login database error:', err.message);
-                return res.status(500).json({ success: false, message: 'Database error' });
-            }
-
-            if (results && results.length > 0 && checkPassword(password, passwordConfig)) {
-                clearLoginFailures(req, username);
-                const driver = results[0];
-                const { token, expiresAt } = issueToken({
-                    sub: driver.staffcode,
-                    role: 'driver',
-                    name: driver.staffname,
-                    vehicleId: driver.vehicleid
-                });
-                return res.json({
-                    success: true,
-                    message: 'Driver login successful',
-                    token,
-                    expiresAt,
-                    driverInfo: { staffcode: driver.staffcode, vehicleId: driver.vehicleid || null }
-                });
-            }
-
+        const staffcode = String(username).trim();
+        const refuse = () => {
             recordLoginFailure(req, username);
-            return res.status(401).json({ success: false, message: 'Invalid driver credentials' });
+            return res.status(401).json({
+                success: false,
+                message: 'Invalid driver credentials. If you have not been given your own password yet, please ask the transport office.'
+            });
+        };
+        (async () => {
+            const connection = req.app.locals.connection;
+            const [results] = await connection.promise().query('SELECT staffcode, staffname, vehicleid FROM driver WHERE staffcode = ?', [staffcode]);
+            const driver = results && results[0];
+            // The password is checked even for an unknown staff code, so both take the same time.
+            const { ok, credential } = await checkDriverPassword(connection, driver ? driver.staffcode : staffcode, password);
+            if (!driver || !ok) return refuse();
+            clearLoginFailures(req, username);
+            const mustChangePassword = Boolean(credential.must_change);
+            const { token, expiresAt } = issueToken({
+                sub: driver.staffcode,
+                role: 'driver',
+                name: driver.staffname,
+                vehicleId: driver.vehicleid,
+                mustChangePassword
+            });
+            return res.json({
+                success: true,
+                message: mustChangePassword ? 'Please choose your own password.' : 'Driver login successful',
+                token,
+                expiresAt,
+                mustChangePassword,
+                driverInfo: { staffcode: driver.staffcode, vehicleId: driver.vehicleid || null }
+            });
+        })().catch((err) => {
+            console.error('Driver login database error:', err.message);
+            res.status(500).json({ success: false, message: 'Database error' });
         });
         return undefined;
     }
@@ -102,6 +105,55 @@ router.get('/api/auth/me', (req, res) => {
     if (!req.user) return res.status(401).json({ success: false, message: 'Please log in again.' });
     const { sub, role, name, vehicleId, exp } = req.user;
     res.json({ success: true, user: { id: sub, role, name, vehicleId, expiresAt: new Date(exp * 1000).toISOString() } });
+});
+
+// Admin creates a one-time temporary password for a driver (admin only, see accessPolicy.js).
+// It is shown once; the driver must change it at first sign-in.
+router.post('/api/drivers/:staffcode/password', async (req, res) => {
+    try {
+        const connection = req.app.locals.connection;
+        const [rows] = await connection.promise().query('SELECT staffcode, staffname, vehicleid FROM driver WHERE staffcode = ?', [String(req.params.staffcode)]);
+        if (!rows.length) return res.status(404).json({ success: false, message: 'Driver not found' });
+        const temporaryPassword = await setTemporaryPassword(connection, rows[0].staffcode, req.user.sub);
+        res.set('Cache-Control', 'no-store');
+        return res.json({
+            success: true,
+            message: 'Temporary password created. Give it to the driver privately; they must change it when they sign in.',
+            staffcode: rows[0].staffcode,
+            temporaryPassword
+        });
+    } catch (err) {
+        console.error('Set driver password error:', err.message);
+        return res.status(500).json({ success: false, message: 'Database error' });
+    }
+});
+
+// A signed-in driver changes their own password (driver only, see accessPolicy.js).
+router.post('/api/auth/change-password', async (req, res) => {
+    const { current_password, new_password } = req.body || {};
+    const staffcode = String(req.user.sub);
+    const lockedMs = loginLockedFor(req, staffcode);
+    if (lockedMs) {
+        return res.status(429).json({ success: false, message: `Too many failed attempts. Try again in ${Math.ceil(lockedMs / 60000)} minute(s).` });
+    }
+    try {
+        const connection = req.app.locals.connection;
+        const { ok, credential } = await checkDriverPassword(connection, staffcode, current_password);
+        if (!ok) {
+            recordLoginFailure(req, staffcode);
+            // 400, not 401: the session is valid, and the app signs people out on any 401.
+            return res.status(400).json({ success: false, message: 'The current password is not correct.' });
+        }
+        const problem = newPasswordProblem(staffcode, current_password, new_password);
+        if (problem) return res.status(400).json({ success: false, message: problem });
+        await changePassword(connection, staffcode, new_password, credential);
+        clearLoginFailures(req, staffcode);
+        const { token, expiresAt } = issueToken({ sub: staffcode, role: 'driver', name: req.user.name, vehicleId: req.user.vehicleId });
+        return res.json({ success: true, message: 'Password changed.', token, expiresAt });
+    } catch (err) {
+        console.error('Change password error:', err.message);
+        return res.status(500).json({ success: false, message: 'Database error' });
+    }
 });
 
 module.exports = router;

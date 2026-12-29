@@ -16,7 +16,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Loader2,
-  Users
+  Users,
+  KeyRound
 } from "lucide-react";
 import "../../styles/ViewDriver.css";
 import { exportToExcel, exportDriverToPDF } from "../ReportGenerator";
@@ -224,6 +225,24 @@ const ViewDriver = ({ initialOpenAdd = false }) => {
     setDriverToEdit(null);
     showFlash(msg, type, title);
     fetchDrivers();
+  };
+
+  // Each driver has their own password (security finding F3). The server creates a one-time
+  // temporary password, shown here once; the driver must change it at first sign-in.
+  const handleSetPassword = async (driver) => {
+    const name = driver.staffname || driver.staffcode;
+    if (!window.confirm(`Create a new temporary password for ${name}? Their current password will stop working.`)) return;
+    try {
+      const { data } = await axios.post(`${API_URL}/api/drivers/${encodeURIComponent(driver.staffcode)}/password`, {});
+      window.prompt(
+        `Temporary password for ${name} (staff code ${data.staffcode}). Copy it now and give it to the driver privately; it is shown only once. They must change it when they sign in.`,
+        data.temporaryPassword
+      );
+      showFlash(`Temporary password created for ${name}.`, "success", "Password Created");
+    } catch (err) {
+      console.error("Error creating driver password:", err);
+      showFlash(err.response?.data?.message || "Could not create a password for this driver.", "danger", "Password Not Created");
+    }
   };
 
   // Delete Action Handlers
@@ -597,6 +616,14 @@ const ViewDriver = ({ initialOpenAdd = false }) => {
                             </button>
                             <button
                               type="button"
+                              className="table-action-icon-btn action-edit-btn"
+                              onClick={() => handleSetPassword(driver)}
+                              title={`Create a temporary password for ${fullName}`}
+                            >
+                              <KeyRound size={14} />
+                            </button>
+                            <button
+                              type="button"
                               className="table-action-icon-btn action-pdf-btn"
                               onClick={() => exportDriverToPDF(driver)}
                               title={`Download PDF profile for ${fullName}`}
@@ -770,6 +797,14 @@ const ViewDriver = ({ initialOpenAdd = false }) => {
                               title={`Delete ${fullName}`}
                             >
                               <Trash2 size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              className="table-action-icon-btn action-edit-btn"
+                              onClick={() => handleSetPassword(driver)}
+                              title={`Create a temporary password for ${fullName}`}
+                            >
+                              <KeyRound size={14} />
                             </button>
                           </div>
                         </td>

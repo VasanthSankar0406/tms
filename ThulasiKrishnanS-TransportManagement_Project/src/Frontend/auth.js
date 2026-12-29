@@ -100,6 +100,13 @@ export const installAuthInterceptors = () => {
     (error) => {
       const status = error.response?.status;
       const url = String(error.config?.url || "");
+      // A driver signed in with a temporary password must change it first (server finding F3).
+      if (status === 403 && error.response?.data?.code === "PASSWORD_CHANGE_REQUIRED") {
+        if (window.location.pathname !== "/driver-change-password") {
+          window.location.assign("/driver-change-password");
+        }
+        return Promise.reject(error);
+      }
       if (status === 401 && !url.endsWith("/login")) {
         clearSession();
         const path = window.location.pathname;

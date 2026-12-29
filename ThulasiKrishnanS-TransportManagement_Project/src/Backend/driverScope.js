@@ -21,6 +21,7 @@ const NO_RECORD_MESSAGE = 'Your driver record was not found. Please contact the 
 const NOT_SCOPED = (reason) => ({ none: reason });
 const DRIVER_SCOPE = new Map([
     ['GET /api/auth/me', NOT_SCOPED('Returns only the signed-in user, read from the token.')],
+    ['POST /api/auth/change-password', NOT_SCOPED('routes/auth.js changes only the signed-in driver\'s password.')],
     ['GET /api/driver/:id', { params: { id: 'bus' } }],
     ['PUT /api/driver/:vehicleid', { params: { vehicleid: 'bus' } }],
     ['GET /api/vehicle/:id', { params: { id: 'bus' } }],

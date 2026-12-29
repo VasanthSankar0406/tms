@@ -539,6 +539,8 @@ io.use((socket, next) => {
     const token = socket.handshake.auth?.token || socket.handshake.query?.token;
     const user = verifyToken(token);
     if (!user) return next(new Error('AUTH_REQUIRED'));
+    // A driver signed in with a temporary password may only change it (finding F3).
+    if (user.mustChangePassword) return next(new Error('PASSWORD_CHANGE_REQUIRED'));
     socket.data.user = user;
     return next();
 });

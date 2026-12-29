@@ -48,7 +48,7 @@ const Login = () => {
           localStorage.setItem("vehicleId", data.driverInfo.vehicleId);
           localStorage.setItem("staffcode", data.driverInfo.staffcode);
           localStorage.setItem("isDriver", "true");
-          navigate("/driver-dashboard");
+          navigate(data.mustChangePassword ? "/driver-change-password" : "/driver-dashboard");
         }
       }
     } catch (error) {

@@ -51,9 +51,21 @@ test.each(driverAllowed.map((r) => [r.method, r.path]))('driver -> %s %s is not 
     expect(refusedByPolicy(res)).toBe(false);
 });
 
-test.each(restricted.map((r) => [r.method, r.path]))('admin -> %s %s is not refused by role', async (method, path) => {
+const adminAllowed = restricted.filter((r) => POLICY.get(key(r)) && POLICY.get(key(r)).includes('admin'));
+const driverOnly = restricted.filter((r) => POLICY.get(key(r)) && !POLICY.get(key(r)).includes('admin'));
+
+test.each(adminAllowed.map((r) => [r.method, r.path]))('admin -> %s %s is not refused by role', async (method, path) => {
     const res = await request(app)[method.toLowerCase()](samplePath(path)).set('Authorization', `Bearer ${adminToken}`);
     expect(refusedByPolicy(res)).toBe(false);
+});
+
+// Driver-only routes (e.g. a driver changing their own password, finding F3) refuse the admin.
+test('driver-only routes are exactly the expected ones', () => {
+    expect(driverOnly.map(key)).toEqual(['POST /api/auth/change-password']);
+});
+test.each(driverOnly.map((r) => [r.method, r.path]))('admin -> %s %s is refused with 403', async (method, path) => {
+    const res = await request(app)[method.toLowerCase()](samplePath(path)).set('Authorization', `Bearer ${adminToken}`);
+    expect(refusedByPolicy(res)).toBe(true);
 });
 
 test('an unknown route is refused for a signed-in user (default deny)', async () => {

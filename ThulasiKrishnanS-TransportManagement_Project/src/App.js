@@ -38,6 +38,7 @@ import BusWashingSchedule from "./Frontend/pages/BusWashingSchedule";
 import EmergencyLogs from "./Frontend/pages/EmergencyLogs";
 import DriverEmergency from "./Frontend/pages/DriverEmergency";
 import DriverPrivacy from "./Frontend/pages/DriverPrivacy";
+import DriverChangePassword from "./Frontend/pages/DriverChangePassword";
 import PrivacyCenter from "./Frontend/pages/PrivacyCenter";
 import InternshipPlacement from "./Frontend/pages/InternshipPlacement";
 import BackgroundSlideshow from "./Frontend/components/BackgroundSlideshow";
@@ -54,6 +55,8 @@ const App = () => {
           <Route path="/dashboard" element={<RequireRole role="admin"><Dashboard /></RequireRole>} />
 
           {/* Driver Portal Shared Layout Routes */}
+          {/* Outside DriverLayout: until the temporary password is changed, the server refuses the layout's data. */}
+          <Route path="/driver-change-password" element={<RequireRole role="driver"><DriverChangePassword /></RequireRole>} />
           <Route element={<RequireRole role="driver"><DriverLayout /></RequireRole>}>
             <Route path="/driver-dashboard" element={<DriverDashboard />} />
             <Route path="/driver-profile" element={<DriverProfile />} />
