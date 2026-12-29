@@ -1,6 +1,8 @@
 const express = require('express');
 const multer = require('multer');
 const crypto = require('crypto');
+const { withTransaction } = require('../dbPool');
+const { saveRecord } = require('../dbRecords');
 const router = express.Router();
 
 const upload = multer({ storage: multer.memoryStorage() });
@@ -2024,9 +2026,19 @@ router.get('/getLeaveRequests', (req, res) => {
     });
 });
 
-router.put('/approveLeaveRequest/:id', (req, res) => {
+// Approve or reject a leave request (admin only, see accessPolicy.js). Finding F9:
+// only a pending request can be decided, once; who decided and when is recorded
+// (app_records type 'leave_decision') in the same transaction.
+router.put('/approveLeaveRequest/:id', async (req, res) => {
     const { id } = req.params;
-    const { status } = req.body; // 'approved' or 'rejected'
+    const { status } = req.body || {}; // 'approved' or 'rejected'
+
+    if (!/^\d+$/.test(String(id))) {
+        return res.status(400).json({
+            success: false,
+            message: 'Invalid leave request ID'
+        });
+    }
 
     if (!status || !['approved', 'rejected'].includes(status)) {
         return res.status(400).json({
@@ -2035,29 +2047,49 @@ router.put('/approveLeaveRequest/:id', (req, res) => {
         });
     }
 
-    const connection = req.app.locals.connection;
-    const query = 'UPDATE leave_requests SET status = ? WHERE id = ?';
-
-    connection.query(query, [status, id], (err, results) => {
-        if (err) {
-            console.error('Database error:', err);
-            return res.status(500).json({
-                success: false,
-                message: 'Database error'
+    let outcome;
+    try {
+        outcome = await withTransaction(req.app.locals.connection, async (tx) => {
+            const [result] = await tx.promise().query(
+                "UPDATE leave_requests SET status = ? WHERE id = ? AND status = 'pending'",
+                [status, id]
+            );
+            if (result.affectedRows === 0) {
+                const [rows] = await tx.promise().query('SELECT status FROM leave_requests WHERE id = ? LIMIT 1', [id]);
+                return rows.length ? { alreadyDecided: rows[0].status } : { notFound: true };
+            }
+            await saveRecord(tx, 'leave_decision', String(id), {
+                leave_request_id: Number(id),
+                status,
+                decided_by: String(req.user.sub),
+                decided_at: new Date().toISOString()
             });
-        }
-
-        if (results.affectedRows === 0) {
-            return res.status(404).json({
-                success: false,
-                message: 'Leave request not found'
-            });
-        }
-
-        return res.json({
-            success: true,
-            message: `Leave request ${status} successfully`
+            return { done: true };
         });
+    } catch (err) {
+        console.error('Leave decision error:', err.message);
+        return res.status(500).json({
+            success: false,
+            message: 'Database error'
+        });
+    }
+
+    if (outcome.notFound) {
+        return res.status(404).json({
+            success: false,
+            message: 'Leave request not found'
+        });
+    }
+    if (outcome.alreadyDecided) {
+        return res.status(409).json({
+            success: false,
+            message: `This leave request was already ${outcome.alreadyDecided}.`
+        });
+    }
+
+    return res.json({
+        success: true,
+        message: `Leave request ${status} successfully`
     });
 });
 

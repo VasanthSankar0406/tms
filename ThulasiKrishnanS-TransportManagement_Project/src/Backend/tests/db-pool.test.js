@@ -5,7 +5,6 @@
 'use strict';
 // No test may send mail.
 jest.mock('nodemailer', () => ({ createTransport: () => ({ sendMail: async () => { throw new Error('test: no mail'); } }) }));
-const express = require('express');
 const request = require('supertest');
 const { fakePool } = require('./helpers/fakePool');
 const { loadApp } = require('./helpers/app');
@@ -122,25 +121,5 @@ describe('routes that use a transaction run it on a pooled connection', () => {
     });
 });
 
-describe('routes/leave.js approval (not reachable today, see F9) also uses a pooled connection', () => {
-    const leaveRoutes = require('../routes/leave');
-
-    test('PUT /approveLeaveRequest/:id', async () => {
-        const { pool, events } = fakePool((sql) => {
-            if (/^UPDATE leave_requests/.test(sql)) return [{ affectedRows: 1 }];
-            if (/FROM leave_requests lr JOIN driver/.test(sql)) return [[{ staffcode: 'TEST-D01', leave_date: '2027-01-05', reason: 'test', staffname: 'Test Driver', email: null }]];
-            return [[]];
-        });
-        const app = express();
-        app.use(express.json());
-        app.locals.connection = pool;
-        app.use(leaveRoutes);
-        const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
-        const res = await request(app).put('/approveLeaveRequest/1').send({ status: 'rejected' });
-        await new Promise((r) => setTimeout(r, 20));
-        warn.mockRestore();
-        expect(res.status).toBe(200);
-        expect(actions(events, 'conn-1')).toEqual(['begin', 'query', 'query', 'commit', 'release']);
-        expect(actions(events, 'pool')).toEqual([]);
-    });
-});
+// The leave approval transaction (routes/route.js, after owner decision Q4 removed the
+// leave.js copy) is checked on a pooled connection in tests/leave-approval.test.js.
