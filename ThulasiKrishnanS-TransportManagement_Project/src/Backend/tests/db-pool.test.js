@@ -53,6 +53,9 @@ describe('server start-up uses a pool', () => {
     test('start() creates a mysql2 pool, not a single connection', () => {
         const createPool = jest.fn(() => ({ getConnection: (cb) => cb(new Error('test: no database')) }));
         const createConnection = jest.fn(() => { throw new Error('createConnection must not be used'); });
+        // start() refuses to run without a database user (F7); src/Backend/.env.test may not exist yet.
+        const savedUser = process.env.DB_USER;
+        process.env.DB_USER = savedUser || 'tms_test_user';
         const exit = jest.spyOn(process, 'exit').mockImplementation(() => {});
         const err = jest.spyOn(console, 'error').mockImplementation(() => {});
         jest.isolateModules(() => {
@@ -61,6 +64,7 @@ describe('server start-up uses a pool', () => {
             start();
             io.close();
         });
+        process.env.DB_USER = savedUser;
         exit.mockRestore();
         err.mockRestore();
         expect(createConnection).not.toHaveBeenCalled();

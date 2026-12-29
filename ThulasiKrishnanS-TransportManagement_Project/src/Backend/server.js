@@ -1,3 +1,6 @@
+// Settings first: some modules read them when they are loaded (finding F7).
+require('./settings').loadSettings();
+const { requiredSettingsProblems } = require('./settings');
 const express = require('express');
 const cors = require('cors');
 const { createDatabase } = require('./dbPool');
@@ -10,18 +13,7 @@ const trackingRoutes = require('./routes/tracking');
 const deviceRoutes = require('./routes/device');
 const attendanceRoutes = require('./routes/attendance');
 const insuranceRoutes = require('./routes/insurance');
-const path = require('path');
-const fs = require('fs');
 
-const backendEnv = path.join(__dirname, '.env');
-const rootEnv = path.resolve(__dirname, '../../.env');
-if (fs.existsSync(backendEnv)) {
-    require('dotenv').config({ path: backendEnv });
-} else if (fs.existsSync(rootEnv)) {
-    require('dotenv').config({ path: rootEnv });
-} else {
-    require('dotenv').config();
-}
 
 const app = express();
 
@@ -141,12 +133,18 @@ const requireAdmin = (req, res, next) => {
 // app.locals.connection holds a connection POOL (dbPool.js, finding F23): plain queries
 // work as before; transactions must use withTransaction() from dbPool.js.
 function start() {
+    const problems = requiredSettingsProblems();
+    if (problems.length) {
+        console.error('Backend will not start. Fix these settings in src/Backend/.env:\n  - ' + problems.join('\n  - '));
+        process.exit(1);
+        return;
+    }
     const pool = createDatabase({
-        host: process.env.DB_HOST || 'localhost',
-        user: process.env.DB_USER || 'root',
-        password: process.env.DB_PASSWORD || '',
-        database: process.env.DB_NAME || 'transport',
-        port: process.env.DB_PORT || 3306
+        host: process.env.DB_HOST,
+        user: process.env.DB_USER,
+        password: process.env.DB_PASSWORD,
+        database: process.env.DB_NAME,
+        port: Number(process.env.DB_PORT) || 3306
     });
     app.locals.connection = pool;
 
