@@ -9,6 +9,7 @@ const {
     toAlert
 } = require('../models/emergencyAlertSchema');
 const { requireRole } = require('../authToken');
+const { withTransaction } = require('../dbPool');
 
 const adminOnly = requireRole('admin');
 
@@ -87,8 +88,10 @@ async function assignedTrip(connection, identifier) {
     return { ...trip, stages };
 }
 
-async function alertRowById(connection, id) {
-    const [rows] = await connection.promise().query(`SELECT * FROM ${TABLE} WHERE id = ? OR request_id = ? LIMIT 1`, [id, id]);
+const refuse = (status, body) => ({ refused: status, body });
+
+async function alertRowById(connection, id, { lock = false } = {}) {
+    const [rows] = await connection.promise().query(`SELECT * FROM ${TABLE} WHERE id = ? OR request_id = ? LIMIT 1${lock ? ' FOR UPDATE' : ''}`, [id, id]);
     return rows[0] || null;
 }
 
@@ -259,7 +262,8 @@ router.put('/api/emergency-alerts/:id/status', adminOnly, async (req, res) => {
     const body = req.body || {};
     const action = String(body.action || '').trim();
     const adminNote = body.admin_note !== undefined ? String(body.admin_note || '').trim().slice(0, 1000) : undefined;
-    const adminName = String(body.admin_name || '').trim().slice(0, 150) || 'Transport Office';
+    // The approver is the signed-in admin, never a name sent in the request (body.admin_name is ignored).
+    const adminName = String(req.user.name || req.user.sub || 'Transport Office').slice(0, 150);
     const replacementBusId = String(body.replacement_bus_id || '').trim();
 
     if (!['acknowledge', 'approve', 'assign_replacement', 'resolve', 'note'].includes(action)) {
@@ -268,16 +272,18 @@ router.put('/api/emergency-alerts/:id/status', adminOnly, async (req, res) => {
 
     try {
         const connection = connectionOf(req);
-        const db = connection.promise();
-        const row = await alertRowById(connection, req.params.id);
-        if (!row) return res.status(404).json({ success: false, message: 'Alert not found.' });
+        // One change at a time per alert: the row stays locked until this change is saved.
+        const outcome = await withTransaction(connection, async (tx) => {
+        const db = tx.promise();
+        const row = await alertRowById(tx, req.params.id, { lock: true });
+        if (!row) return refuse(404, { success: false, message: 'Alert not found.' });
 
         const current = toAlert(row);
         if (current.status === 'Resolved' && action !== 'note') {
-            return res.status(409).json({ success: false, message: 'This alert is already resolved.' });
+            return refuse(409, { success: false, message: 'This alert is already resolved.' });
         }
         if (current.status === 'Rejected' && action !== 'note') {
-            return res.status(409).json({ success: false, message: 'This older request was rejected and cannot be changed.' });
+            return refuse(409, { success: false, message: 'This older request was rejected and cannot be changed.' });
         }
 
         const now = new Date();
@@ -299,7 +305,7 @@ router.put('/api/emergency-alerts/:id/status', adminOnly, async (req, res) => {
         let message;
         if (action === 'acknowledge') {
             if (current.status !== 'Sent') {
-                return res.status(409).json({ success: false, message: `Alert is already ${current.status.toLowerCase()}.` });
+                return refuse(409, { success: false, message: `Alert is already ${current.status.toLowerCase()}.` });
             }
             markAcknowledged();
             set.status = 'Acknowledged';
@@ -307,18 +313,18 @@ router.put('/api/emergency-alerts/:id/status', adminOnly, async (req, res) => {
             message = 'Alert acknowledged. The driver can see this now.';
         } else if (action === 'approve') {
             if (current.status === 'Approved') {
-                return res.status(409).json({ success: false, message: 'Alert is already approved.' });
+                return refuse(409, { success: false, message: 'Alert is already approved.' });
             }
             markApproved();
             addHistory('Approved', current.action_type === 'alternate_route' ? 'Route change approved' : 'Driver action approved');
             message = 'Approved. The driver has been informed.';
         } else if (action === 'assign_replacement') {
-            if (!replacementBusId) return res.status(400).json({ success: false, message: 'Choose a replacement bus.' });
+            if (!replacementBusId) return refuse(400, { success: false, message: 'Choose a replacement bus.' });
             if (replacementBusId === String(row.vehicle_id)) {
-                return res.status(400).json({ success: false, message: 'Replacement bus must be a different bus.' });
+                return refuse(400, { success: false, message: 'Replacement bus must be a different bus.' });
             }
             const [buses] = await db.query('SELECT vehicleid, registrationno FROM vehicle WHERE vehicleid = ? LIMIT 1', [replacementBusId]);
-            if (!buses.length) return res.status(404).json({ success: false, message: `Bus #${replacementBusId} not found.` });
+            if (!buses.length) return refuse(404, { success: false, message: `Bus #${replacementBusId} not found.` });
             set.replacement_bus_id = replacementBusId;
             if (current.status !== 'Approved') markApproved();
             else markAcknowledged();
@@ -331,7 +337,7 @@ router.put('/api/emergency-alerts/:id/status', adminOnly, async (req, res) => {
             addHistory('Resolved', 'Marked resolved');
             message = 'Alert marked as resolved.';
         } else {
-            if (!adminNote) return res.status(400).json({ success: false, message: 'Write a note for the driver.' });
+            if (!adminNote) return refuse(400, { success: false, message: 'Write a note for the driver.' });
             addHistory(current.status, 'Note sent to driver');
             message = 'Note sent to the driver.';
         }
@@ -344,10 +350,13 @@ router.put('/api/emergency-alerts/:id/status', adminOnly, async (req, res) => {
             `UPDATE ${TABLE} SET ${columns.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`,
             [...columns.map((c) => set[c]), row.id]
         );
+        return { id: row.id, message };
+        });
+        if (outcome.refused) return res.status(outcome.refused).json(outcome.body);
 
-        const updated = toAlert(await alertRowById(connection, row.id));
+        const updated = toAlert(await alertRowById(connection, outcome.id));
         emit(req, 'emergencyAlertUpdated', updated);
-        res.json({ success: true, message, data: updated });
+        res.json({ success: true, message: outcome.message, data: updated });
     } catch (error) { fail(res, error, 'Could not update the alert'); }
 });
 
