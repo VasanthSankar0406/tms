@@ -16,7 +16,7 @@ import {
   FaUserShield
 } from 'react-icons/fa';
 import { API_URL } from '../config';
-import { clearSession } from '../auth';
+import { signOut } from '../auth';
 import DriverConsentPrompt from './privacy/DriverConsentPrompt';
 import '../styles/DriverDashboard.css';
 
@@ -215,8 +215,8 @@ const DriverLayout = () => {
     }
   ];
 
-  const handleLogout = () => {
-    clearSession();
+  const handleLogout = async () => {
+    await signOut();
     navigate('/login');
   };
 

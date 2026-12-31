@@ -35,9 +35,9 @@ app.use(cors({
 // Excel imports are sent as JSON rows, which can exceed Express's 100 KB default.
 app.use(express.json({ limit: '10mb' }));
 
-// Every API route needs a valid login token, except login, health, GPS-device and
+// Every API route needs a live sign-in session, except login, health, GPS-device and
 // privacy-notice routes (see PUBLIC_ROUTES in authToken.js).
-const { requireAuth, verifyToken } = require('./authToken');
+const { requireAuth, verifyToken, sessionIdFromCookie } = require('./authToken');
 app.use(requireAuth);
 // Every signed-in request must match a route allowed for the user's role (accessPolicy.js).
 const { enforceRolePolicy } = require('./accessPolicy');
@@ -355,11 +355,11 @@ app.get('/driver-app', (req, res) => {
             let watchId;
             let isSharing = false;
 
-            // Socket connects only after the driver logs in (the server rejects sockets without a token)
+            // Socket connects only after the driver logs in (the server rejects sockets without a session).
+            // The session is in an HttpOnly cookie that this page cannot read (finding F5).
             const serverIP = window.location.hostname;
             const protocol = window.location.protocol === 'https:' ? 'https' : 'http';
             const serverUrl = \`\${protocol}://\${serverIP}:5000\`;
-            let authToken = null;
 
             document.getElementById('loginBtn').addEventListener('click', async () => {
                 const staffcode = document.getElementById('staffCode').value.trim();
@@ -371,7 +371,8 @@ app.get('/driver-app', (req, res) => {
                 try {
                     const res = await fetch(\`\${serverUrl}/login\`, {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        credentials: 'include',
+                        headers: { 'Content-Type': 'application/json', 'X-TMS-Client': 'web' },
                         body: JSON.stringify({ username: staffcode, password, role: 'driver' })
                     });
                     const data = await res.json();
@@ -383,12 +384,15 @@ app.get('/driver-app', (req, res) => {
                         showError('No bus is assigned to your staff code.');
                         return;
                     }
-                    authToken = data.token;
+                    if (data.mustChangePassword) {
+                        showError('Please sign in to the driver app first and choose your own password.');
+                        return;
+                    }
                     document.getElementById('busId').value = data.driverInfo.vehicleId;
                     document.getElementById('loginSection').style.display = 'none';
                     startBtn.disabled = false;
                     errorMsg.style.display = 'none';
-                    socket = io(serverUrl, { auth: { token: authToken } });
+                    socket = io(serverUrl, { withCredentials: true });
                     socket.on('connect_error', () => showError('Could not connect. Please log in again.'));
                     socket.on('error', (e) => showError((e && e.message) || 'Server error.'));
                 } catch (e) {
@@ -416,7 +420,7 @@ app.get('/driver-app', (req, res) => {
             stopBtn.addEventListener('click', stopLocationSharing);
 
             function startLocationSharing() {
-                if (!socket || !authToken) {
+                if (!socket) {
                     showError('Please log in first.');
                     return;
                 }
@@ -531,11 +535,12 @@ app.get('/driver-app', (req, res) => {
 });
 
 // Socket.IO connection handling
-// Every socket must present a valid login token (same token as the REST API).
+// Every socket must belong to a live sign-in session (same sessions as the REST API, finding F5):
+// browsers send the session cookie; scripts may send the session ID as auth.token. Never in a URL.
 // Rooms: 'admins' | 'drivers', plus 'driver:<staffcode>' and 'bus:<vehicleid>' for drivers.
 io.use((socket, next) => {
-    const token = socket.handshake.auth?.token || socket.handshake.query?.token;
-    const user = verifyToken(token);
+    const id = socket.handshake.auth?.token || sessionIdFromCookie(socket.handshake.headers.cookie);
+    const user = verifyToken(id);
     if (!user) return next(new Error('AUTH_REQUIRED'));
     // A driver signed in with a temporary password may only change it (finding F3).
     if (user.mustChangePassword) return next(new Error('PASSWORD_CHANGE_REQUIRED'));
@@ -554,7 +559,8 @@ io.on('connection', (socket) => {
 
     // Handle location updates from drivers
     socket.on('locationUpdate', (incoming) => {
-        if (user.exp * 1000 < Date.now()) {
+        // The session may have ended (sign-out, 30 minutes idle, 8 hours); sharing counts as use.
+        if (!verifyToken(user.sid)) {
             socket.emit('error', { message: 'Session expired. Please log in again.' });
             socket.disconnect(true);
             return;

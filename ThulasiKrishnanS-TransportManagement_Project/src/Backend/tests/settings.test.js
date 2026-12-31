@@ -1,6 +1,6 @@
 // Finding F7: settings must be loaded before any module reads them, and the server must refuse
 // to start (naming what is missing) instead of falling back to built-in values (database user
-// "root" with no password, or a random sign-in secret that signs everyone out at each restart).
+// "root" with no password).
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -15,7 +15,7 @@ test('server.js loads settings before it loads any of its own modules', () => {
 });
 
 describe('start() refuses to run without required settings', () => {
-    const REQUIRED = ['DB_HOST', 'DB_USER', 'DB_PASSWORD', 'DB_NAME', 'AUTH_TOKEN_SECRET', 'ADMIN_EMAIL'];
+    const REQUIRED = ['DB_HOST', 'DB_USER', 'DB_PASSWORD', 'DB_NAME', 'ADMIN_EMAIL'];
     let saved;
     beforeEach(() => { saved = { ...process.env }; });
     afterEach(() => { process.env = saved; });
@@ -46,12 +46,7 @@ describe('start() refuses to run without required settings', () => {
         expect(errors).toContain(name);
     });
 
-    test('a sign-in secret shorter than 32 characters is refused', () => {
-        const { createPool, exitCode, errors } = startWith({ DB_HOST: 'localhost', DB_USER: 'test', DB_PASSWORD: '', DB_NAME: 'tms_test', AUTH_TOKEN_SECRET: 'too-short' });
-        expect(createPool).not.toHaveBeenCalled();
-        expect(exitCode).toBe(1);
-        expect(errors).toContain('AUTH_TOKEN_SECRET');
-    });
+    // AUTH_TOKEN_SECRET is no longer a setting: sessions are random IDs kept on the server (finding F5).
 
     test('no admin password setting at all is refused', () => {
         const { createPool, errors } = startWith({ DB_HOST: 'localhost', DB_USER: 'test', DB_PASSWORD: '', DB_NAME: 'tms_test', ADMIN_PASSWORD: '', ADMIN_PASSWORD_HASH: undefined });

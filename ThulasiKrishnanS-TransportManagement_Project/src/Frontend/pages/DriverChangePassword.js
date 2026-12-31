@@ -34,7 +34,7 @@ const DriverChangePassword = () => {
         current_password: currentPassword,
         new_password: newPassword
       });
-      saveSession({ token: data.token, expiresAt: data.expiresAt, role: "driver" });
+      saveSession({ expiresAt: data.expiresAt, role: "driver" });
       navigate("/driver-dashboard", { replace: true });
     } catch (err) {
       setError(err.response?.data?.message || "Could not change the password. Please try again.");

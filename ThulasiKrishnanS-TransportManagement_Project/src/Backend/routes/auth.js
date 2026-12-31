@@ -2,12 +2,25 @@ const express = require('express');
 const router = express.Router();
 const {
     issueToken,
+    endSession,
+    endUserSessions,
+    sessionIdFromCookie,
+    setSessionCookie,
+    clearSessionCookie,
     checkPassword,
     loginLockedFor,
     recordLoginFailure,
     clearLoginFailures
 } = require('../authToken');
 const { checkDriverPassword, setTemporaryPassword, newPasswordProblem, changePassword } = require('../driverCredentials');
+
+/** Start a new session in the cookie, ending any session this browser already had (no session fixation). */
+function startSession(req, res, user) {
+    endSession(sessionIdFromCookie(req.headers.cookie));
+    const { token, expiresAt } = issueToken(user);
+    setSessionCookie(res, token);
+    return expiresAt;
+}
 
 // Credentials come only from .env (never from source code):
 //   ADMIN_EMAIL + ADMIN_PASSWORD_HASH (or ADMIN_PASSWORD)
@@ -42,11 +55,11 @@ router.post('/login', (req, res) => {
 
         if (emailOk && passwordOk) {
             clearLoginFailures(req, username);
-            const { token, expiresAt } = issueToken({ sub: adminEmail, role: 'admin', name: adminEmail });
+            const expiresAt = startSession(req, res, { sub: adminEmail, role: 'admin', name: adminEmail });
             return res.json({
                 success: true,
                 message: 'Admin login successful',
-                token,
+                role: 'admin',
                 expiresAt,
                 adminInfo: { email: adminEmail }
             });
@@ -75,7 +88,7 @@ router.post('/login', (req, res) => {
             if (!driver || !ok) return refuse();
             clearLoginFailures(req, username);
             const mustChangePassword = Boolean(credential.must_change);
-            const { token, expiresAt } = issueToken({
+            const expiresAt = startSession(req, res, {
                 sub: driver.staffcode,
                 role: 'driver',
                 name: driver.staffname,
@@ -85,7 +98,7 @@ router.post('/login', (req, res) => {
             return res.json({
                 success: true,
                 message: mustChangePassword ? 'Please choose your own password.' : 'Driver login successful',
-                token,
+                role: 'driver',
                 expiresAt,
                 mustChangePassword,
                 driverInfo: { staffcode: driver.staffcode, vehicleId: driver.vehicleid || null }
@@ -100,11 +113,20 @@ router.post('/login', (req, res) => {
     return res.status(400).json({ success: false, message: 'Unknown role' });
 });
 
-// Who am I? (used by the frontend to check a stored token is still valid)
+// Sign-out: ends the session on the server and clears the cookie. Works without a session too.
+router.post('/api/auth/logout', (req, res) => {
+    if (req.user) endSession(req.user.sid);
+    endSession(sessionIdFromCookie(req.headers.cookie));
+    clearSessionCookie(res);
+    res.json({ success: true, message: 'Signed out.' });
+});
+
+// Who am I? (used by the frontend to check the session is still valid)
 router.get('/api/auth/me', (req, res) => {
     if (!req.user) return res.status(401).json({ success: false, message: 'Please log in again.' });
-    const { sub, role, name, vehicleId, exp } = req.user;
-    res.json({ success: true, user: { id: sub, role, name, vehicleId, expiresAt: new Date(exp * 1000).toISOString() } });
+    const { sub, role, name, vehicleId, expiresAt, mustChangePassword } = req.user;
+    res.set('Cache-Control', 'no-store');
+    res.json({ success: true, user: { id: sub, role, name, vehicleId, expiresAt, mustChangePassword: Boolean(mustChangePassword) } });
 });
 
 // Admin creates a one-time temporary password for a driver (admin only, see accessPolicy.js).
@@ -115,6 +137,8 @@ router.post('/api/drivers/:staffcode/password', async (req, res) => {
         const [rows] = await connection.promise().query('SELECT staffcode, staffname, vehicleid FROM driver WHERE staffcode = ?', [String(req.params.staffcode)]);
         if (!rows.length) return res.status(404).json({ success: false, message: 'Driver not found' });
         const temporaryPassword = await setTemporaryPassword(connection, rows[0].staffcode, req.user.sub);
+        // The driver's existing sessions end: they sign in again with the new password.
+        endUserSessions('driver', rows[0].staffcode);
         res.set('Cache-Control', 'no-store');
         return res.json({
             success: true,
@@ -148,8 +172,11 @@ router.post('/api/auth/change-password', async (req, res) => {
         if (problem) return res.status(400).json({ success: false, message: problem });
         await changePassword(connection, staffcode, new_password, credential);
         clearLoginFailures(req, staffcode);
+        // Every session of this driver ends, including this one; a new session goes in the cookie.
+        endUserSessions('driver', staffcode);
         const { token, expiresAt } = issueToken({ sub: staffcode, role: 'driver', name: req.user.name, vehicleId: req.user.vehicleId });
-        return res.json({ success: true, message: 'Password changed.', token, expiresAt });
+        setSessionCookie(res, token);
+        return res.json({ success: true, message: 'Password changed.', role: 'driver', expiresAt });
     } catch (err) {
         console.error('Change password error:', err.message);
         return res.status(500).json({ success: false, message: 'Database error' });

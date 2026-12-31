@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { API_URL } from "../../config";
-import { authHeaders } from "../../auth";
+import { apiFetchOptions } from "../../auth";
 import "../../styles/AddStage.css";
 
 const AddStage = () => {
@@ -28,7 +28,7 @@ const AddStage = () => {
     const fetchRouteIds = async () => {
       if (formData.city) {
         try {
-          const response = await fetch(`${API_URL}/getRouteByCity?city=${encodeURIComponent(formData.city)}`, { headers: authHeaders() });
+          const response = await fetch(`${API_URL}/getRouteByCity?city=${encodeURIComponent(formData.city)}`, apiFetchOptions());
           const data = await response.json();
           if (response.ok) {
             setRouteIds(data.routes || []);
@@ -67,13 +67,13 @@ const AddStage = () => {
 
     try {
       console.log(formData);
-      const response = await fetch(`${API_URL}/addStage`, {
+      const response = await fetch(`${API_URL}/addStage`, apiFetchOptions({
         method: "POST",
-        headers: authHeaders({
+        headers: {
           "Content-Type": "application/json",
-        }),
+        },
         body: JSON.stringify(formData),
-      });
+      }));
 
       const data = await response.json();
 

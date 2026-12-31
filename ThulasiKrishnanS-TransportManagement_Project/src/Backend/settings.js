@@ -31,9 +31,6 @@ function requiredSettingsProblems() {
     }
     // An empty database password is allowed (some local servers have none), but it must be set on purpose.
     if (process.env.DB_PASSWORD === undefined) problems.push('DB_PASSWORD is not set (set it, even to an empty value)');
-    if (!filled('AUTH_TOKEN_SECRET') || process.env.AUTH_TOKEN_SECRET.length < 32) {
-        problems.push('AUTH_TOKEN_SECRET is not set or shorter than 32 characters');
-    }
     if (!filled('ADMIN_PASSWORD_HASH') && !filled('ADMIN_PASSWORD')) {
         problems.push('ADMIN_PASSWORD_HASH (or ADMIN_PASSWORD) is not set');
     }

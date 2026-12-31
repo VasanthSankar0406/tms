@@ -19,9 +19,7 @@ set('DB_USER', fileValues.TEST_DB_USER || '');
 set('DB_PASSWORD', fileValues.TEST_DB_PASSWORD || '');
 set('DB_NAME', 'tms_test'); // never anything else
 
-// Invented, test-only sign-in settings (random each run).
-set('AUTH_TOKEN_SECRET', crypto.randomBytes(48).toString('hex'));
-set('AUTH_TOKEN_HOURS', '12');
+// Invented, test-only sign-in settings (random each run). Sessions need no secret (finding F5).
 set('ADMIN_EMAIL', 'admin@example.test');
 set('TEST_ADMIN_PASSWORD', `admin-${crypto.randomBytes(8).toString('hex')}`);
 set('TEST_DRIVER_PASSWORD', `driver-${crypto.randomBytes(8).toString('hex')}`);

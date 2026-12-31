@@ -36,7 +36,6 @@ import {
   RotateCcw
 } from "lucide-react";
 import { API_URL } from "../config";
-import { withToken } from "../auth";
 import { exportToExcel, exportInternshipsToPDF } from "./ReportGenerator";
 import "../styles/ViewTraveller.css";
 import "../styles/InternshipPlacement.css";
@@ -679,8 +678,8 @@ const InternshipPlacement = () => {
       <span className="traveller-unallocated-text">No route</span>
     );
 
-  // Opened directly by the browser (iframe / img / new tab), so the token goes in the URL
-  const letterUrl = (entry) => withToken(`${API_URL}/api/internships/${entry.id}/letter`);
+  // Opened directly by the browser (iframe / img / new tab); the browser sends the session cookie
+  const letterUrl = (entry) => `${API_URL}/api/internships/${entry.id}/letter`;
 
   // =========================================================================
   // RENDER

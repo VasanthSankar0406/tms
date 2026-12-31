@@ -27,7 +27,7 @@ import {
 import "../styles/Home.css";
 import "../styles/AppLayout.css";
 import useEmergencyAlerts from "./emergency/useEmergencyAlerts";
-import { clearSession } from "../auth";
+import { signOut } from "../auth";
 import { EmergencyBanner, EmergencyBell } from "./emergency/EmergencyAlertCenter";
 import EmergencyAlertDrawer from "./emergency/EmergencyAlertDrawer";
 
@@ -592,8 +592,8 @@ const AppLayout = () => {
     }));
   };
 
-  const handleSignOut = () => {
-    clearSession();
+  const handleSignOut = async () => {
+    await signOut();
     navigate("/login");
   };
 

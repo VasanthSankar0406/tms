@@ -11,6 +11,7 @@ afterAll(() => { io.close(); server.close(); });
 // Routes that are public on purpose, with the reason (S7).
 const PUBLIC = new Map([
     ['POST /login', 'sign-in itself'],
+    ['POST /api/auth/logout', 'sign-out ends only the caller\'s own session, also after it expired (finding F5)'],
     ['GET /api/health', 'health check for the server operator'],
     ['GET /api/privacy/notice', 'privacy notice must be readable before sign-in (DPDP)'],
     ['GET /driver-app', 'static driver page; it signs in through POST /login'],

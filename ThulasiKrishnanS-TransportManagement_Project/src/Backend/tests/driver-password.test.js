@@ -7,6 +7,11 @@ const request = require('supertest');
 const { loadApp } = require('./helpers/app');
 const { fakePool } = require('./helpers/fakePool');
 const { issueToken, verifyToken } = require('../authToken');
+// Since finding F5 the session ID is only in the HttpOnly cookie, never in the response body.
+const sessionId = (res) => {
+    const c = (res.headers['set-cookie'] || []).find((v) => v.startsWith('tms_session='));
+    return c ? c.split(';')[0].slice('tms_session='.length) : undefined;
+};
 
 const { app, server, io } = loadApp();
 afterAll(() => { io.close(); server.close(); });
@@ -56,6 +61,7 @@ test('the old shared driver password no longer signs anyone in', async () => {
     const res = await login('TEST-D01', process.env.TEST_DRIVER_PASSWORD);
     expect(res.status).toBe(401);
     expect(res.body.token).toBeUndefined();
+    expect(sessionId(res)).toBeUndefined();
 });
 
 test('an admin creates a one-time temporary password; only a hash is stored', async () => {
@@ -77,18 +83,18 @@ test('with the temporary password a driver can only change their password', asyn
     const res = await login('TEST-D01', temp);
     expect(res.status).toBe(200);
     expect(res.body.mustChangePassword).toBe(true);
-    expect(verifyToken(res.body.token).mustChangePassword).toBe(true);
-    const blocked = await request(app).get('/api/vehicle/TEST-BUS-01').set('Authorization', `Bearer ${res.body.token}`);
+    expect(verifyToken(sessionId(res)).mustChangePassword).toBe(true);
+    const blocked = await request(app).get('/api/vehicle/TEST-BUS-01').set('Authorization', `Bearer ${sessionId(res)}`);
     expect(blocked.status).toBe(403);
     expect(blocked.body.code).toBe('PASSWORD_CHANGE_REQUIRED');
-    const me = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${res.body.token}`);
+    const me = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${sessionId(res)}`);
     expect(me.status).toBe(200);
 });
 
 test('changing the password: checks, then a normal session; the temporary password stops working', async () => {
     useDatabase();
     const temp = (await setPassword('TEST-D01')).body.temporaryPassword;
-    const first = (await login('TEST-D01', temp)).body.token;
+    const first = sessionId(await login('TEST-D01', temp));
     const wrong = await changePassword(first, 'wrong-password-x', NEW_PASSWORD);
     expect(wrong.status).toBe(400); // not 401: the app would sign the driver out
     expect(wrong.body.message).toBe('The current password is not correct.');
@@ -97,9 +103,11 @@ test('changing the password: checks, then a normal session; the temporary passwo
     expect((await changePassword(first, temp, 'TEST-D01-and-more')).status).toBe(400);
     const ok = await changePassword(first, temp, NEW_PASSWORD);
     expect(ok.status).toBe(200);
-    expect(verifyToken(ok.body.token).mustChangePassword).toBeFalsy();
-    const works = await request(app).get('/api/vehicle/TEST-BUS-01').set('Authorization', `Bearer ${ok.body.token}`);
+    expect(ok.body.token).toBeUndefined();
+    expect(verifyToken(sessionId(ok)).mustChangePassword).toBeFalsy();
+    const works = await request(app).get('/api/vehicle/TEST-BUS-01').set('Authorization', `Bearer ${sessionId(ok)}`);
     expect(works.status).toBe(200);
+    expect(verifyToken(first)).toBeNull(); // the temporary-password session has ended
     expect((await login('TEST-D01', temp)).status).toBe(401);
     const again = await login('TEST-D01', NEW_PASSWORD);
     expect(again.status).toBe(200);
@@ -122,4 +130,15 @@ test('only an admin can create driver passwords, and only for existing drivers',
 test('an admin cannot use the driver password change', async () => {
     useDatabase();
     expect((await changePassword(adminToken, 'x', NEW_PASSWORD)).status).toBe(403);
+});
+
+test('a new temporary password ends every session the driver had', async () => {
+    useDatabase();
+    const temp = (await setPassword('TEST-D01')).body.temporaryPassword;
+    const id = sessionId(await changePassword(sessionId(await login('TEST-D01', temp)), temp, NEW_PASSWORD));
+    const other = sessionId(await login('TEST-D01', NEW_PASSWORD));
+    expect(verifyToken(id)).not.toBeNull();
+    expect((await setPassword('TEST-D01')).status).toBe(200);
+    expect(verifyToken(id)).toBeNull();
+    expect(verifyToken(other)).toBeNull();
 });

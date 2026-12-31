@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import axios from "axios";
+import { apiFetchOptions } from "../../../auth";
 import "../../../styles/AddPermit.css";
 
 const AddPermit = () => {
@@ -40,11 +41,11 @@ const AddPermit = () => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     try {
-      const response = await fetch("http://localhost:5000/addPermit", {
+      const response = await fetch("http://localhost:5000/addPermit", apiFetchOptions({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(formData),
-      });
+      }));
 
       const data = await response.json();
       if (response.ok) {

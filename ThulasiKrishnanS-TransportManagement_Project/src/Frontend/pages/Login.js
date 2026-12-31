@@ -39,7 +39,7 @@ const Login = () => {
 
       if (data.success) {
         clearSession();
-        saveSession({ token: data.token, expiresAt: data.expiresAt, role });
+        saveSession({ expiresAt: data.expiresAt, role });
         if (role === "admin") {
           localStorage.setItem("adminEmail", data.adminInfo.email);
           localStorage.setItem("isAdmin", "true");

@@ -1,63 +1,103 @@
-// Login tokens and password checks (DPDP "reasonable security safeguards").
+// Sign-in sessions and password checks (DPDP "reasonable security safeguards").
 // Uses only Node's built-in crypto — no extra packages.
 //
+// Sessions (finding F5, owner approved 2026-12-29):
+//   - kept on the server; the browser only holds a random session ID in an HttpOnly, Secure,
+//     SameSite=Strict cookie, so page scripts cannot read it;
+//   - end after 30 minutes without use, after 8 hours in all, and at sign-out;
+//   - are kept in this server process's memory: a restart signs everyone out, and running more
+//     than one backend process would need a shared session store.
+//   Requests that change data and rely on the cookie must carry the X-TMS-Client header
+//   (cross-site request forgery: another site cannot add that header to a request).
+//   Scripts and tests may send the session ID as "Authorization: Bearer <id>" instead.
+//
 // .env settings:
-//   AUTH_TOKEN_SECRET     long random string used to sign tokens (generate one with
-//                         `node scripts/hash_password.js --secret`). If missing, a random secret is
-//                         used for this run only, so everyone is logged out when the server restarts.
-//   AUTH_TOKEN_HOURS      token lifetime in hours (default 12)
 //   ADMIN_EMAIL           admin login email
 //   ADMIN_PASSWORD_HASH   scrypt hash from `node scripts/hash_password.js` (preferred), or
 //   ADMIN_PASSWORD        plain password (accepted, but a hash is safer)
 //   Drivers: each has their own password, created by the admin (driverCredentials.js).
-//   The former shared DRIVER_PASSWORD / DRIVER_PASSWORD_HASH settings are no longer used.
+//   AUTH_TOKEN_SECRET and AUTH_TOKEN_HOURS are no longer used.
 
 const crypto = require('crypto');
 
-let secret = process.env.AUTH_TOKEN_SECRET;
-if (!secret || secret.length < 32) {
-    secret = crypto.randomBytes(48).toString('hex');
-    console.warn('[auth] AUTH_TOKEN_SECRET is not set (or shorter than 32 chars). Using a temporary secret: ' +
-        'all users will be logged out when the server restarts. Set AUTH_TOKEN_SECRET in .env.');
+const SESSION_COOKIE = 'tms_session';
+const CLIENT_HEADER = 'x-tms-client';
+const IDLE_MS = 30 * 60 * 1000;
+const MAX_MS = 8 * 60 * 60 * 1000;
+const sessions = new Map(); // session ID -> { user, created, lastUsed }
+
+const isLive = (entry, now) => now - entry.lastUsed <= IDLE_MS && now - entry.created <= MAX_MS;
+
+function sweep(now) {
+    for (const [id, entry] of sessions) if (!isLive(entry, now)) sessions.delete(id);
 }
 
-const TOKEN_HOURS = Math.max(1, Number(process.env.AUTH_TOKEN_HOURS) || 12);
-
-const b64url = (input) => Buffer.from(input).toString('base64url');
-const sign = (data) => crypto.createHmac('sha256', secret).update(data).digest('base64url');
-
-/** Create a signed token: base64url(payload).signature */
+/**
+ * Start a session for a signed-in user. Returns { token, expiresAt }: token is the session ID
+ * (put it only in the cookie), expiresAt the latest moment it can last (8 hours).
+ */
 function issueToken({ sub, role, name, vehicleId, mustChangePassword }) {
-    const payload = {
+    const now = Date.now();
+    sweep(now);
+    const id = crypto.randomBytes(32).toString('base64url');
+    const user = {
         sub: String(sub),
         role,
         name: name || null,
         vehicleId: vehicleId ? String(vehicleId) : null,
         // A driver signed in with a temporary password may only change it (accessPolicy.js).
-        ...(mustChangePassword ? { mustChangePassword: true } : {}),
-        iat: Math.floor(Date.now() / 1000),
-        exp: Math.floor(Date.now() / 1000) + TOKEN_HOURS * 3600
+        ...(mustChangePassword ? { mustChangePassword: true } : {})
     };
-    const body = b64url(JSON.stringify(payload));
-    return { token: `${body}.${sign(body)}`, expiresAt: new Date(payload.exp * 1000).toISOString() };
+    sessions.set(id, { user, created: now, lastUsed: now });
+    return { token: id, expiresAt: new Date(now + MAX_MS).toISOString() };
 }
 
-/** Return the payload of a valid, unexpired token, or null. */
-function verifyToken(token) {
-    if (!token || typeof token !== 'string') return null;
-    const [body, signature] = token.split('.');
-    if (!body || !signature) return null;
-    const expected = sign(body);
-    const a = Buffer.from(signature);
-    const b = Buffer.from(expected);
-    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
-    try {
-        const payload = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
-        if (!payload.exp || payload.exp < Math.floor(Date.now() / 1000)) return null;
-        return payload;
-    } catch (_) {
+/** The user of a live session (and mark it used), or null. */
+function verifyToken(id) {
+    if (!id || typeof id !== 'string') return null;
+    const entry = sessions.get(id);
+    if (!entry) return null;
+    const now = Date.now();
+    if (!isLive(entry, now)) {
+        sessions.delete(id);
         return null;
     }
+    entry.lastUsed = now;
+    return { ...entry.user, sid: id, expiresAt: new Date(Math.min(now + IDLE_MS, entry.created + MAX_MS)).toISOString() };
+}
+
+/** End one session. */
+function endSession(id) {
+    if (id) sessions.delete(id);
+}
+
+/** End every session of one user (e.g. after their password is set or changed), except keepId. */
+function endUserSessions(role, sub, keepId = null) {
+    for (const [id, entry] of sessions) {
+        if (id !== keepId && entry.user.role === role && entry.user.sub === String(sub)) sessions.delete(id);
+    }
+}
+
+/** Read the session ID from a Cookie header. */
+function sessionIdFromCookie(cookieHeader) {
+    for (const part of String(cookieHeader || '').split(';')) {
+        const i = part.indexOf('=');
+        if (i > 0 && part.slice(0, i).trim() === SESSION_COOKIE) return part.slice(i + 1).trim() || null;
+    }
+    return null;
+}
+
+const COOKIE_OPTIONS = { httpOnly: true, secure: true, sameSite: 'strict', path: '/' };
+
+/** Put a new session in the response cookie. The ID is not sent anywhere else. */
+function setSessionCookie(res, id) {
+    res.cookie(SESSION_COOKIE, id, { ...COOKIE_OPTIONS, maxAge: MAX_MS });
+    res.set('Cache-Control', 'no-store');
+}
+
+function clearSessionCookie(res) {
+    res.clearCookie(SESSION_COOKIE, COOKIE_OPTIONS);
+    res.set('Cache-Control', 'no-store');
 }
 
 // ---------------------------------------------------------------------------
@@ -130,6 +170,8 @@ function clearLoginFailures(req, username) {
 // Routes that work without logging in
 const PUBLIC_ROUTES = [
     { method: 'POST', path: /^\/login\/?$/ },
+    // Sign-out ends only the caller's own session, and must work even after it has expired
+    { method: 'POST', path: /^\/api\/auth\/logout\/?$/ },
     { method: 'GET', path: /^\/api\/health\/?$/ },
     // GPS hardware cannot log in
     { method: 'POST', path: /^\/api\/registerDevice\/?$/ },
@@ -140,24 +182,27 @@ const PUBLIC_ROUTES = [
     { method: 'GET', path: /^\/api\/privacy\/notice\/?$/ }
 ];
 
-// GET routes that browsers open directly (iframe / img / new tab) — token may come as ?token=
-const QUERY_TOKEN_ROUTES = [/^\/api\/internships\/[^/]+\/letter\/?$/];
-
-function tokenFrom(req) {
+/** Where the session ID came from: a Bearer header (scripts, tests) or the cookie (browsers). */
+function sessionFrom(req) {
     const header = req.headers.authorization || '';
-    if (header.startsWith('Bearer ')) return header.slice(7).trim();
-    if (req.method === 'GET' && QUERY_TOKEN_ROUTES.some((re) => re.test(req.path)) && typeof req.query.token === 'string') {
-        return req.query.token;
-    }
-    return null;
+    if (header.startsWith('Bearer ')) return { id: header.slice(7).trim(), viaCookie: false };
+    const id = sessionIdFromCookie(req.headers.cookie);
+    return id ? { id, viaCookie: true } : { id: null, viaCookie: false };
 }
+
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 const isPublicRoute = (req) => PUBLIC_ROUTES.some((r) => r.method === req.method && r.path.test(req.path));
 
-/** Require a valid login token on every route except PUBLIC_ROUTES. Sets req.user. */
+/** Require a live session on every route except PUBLIC_ROUTES. Sets req.user. */
 function requireAuth(req, res, next) {
     if (req.method === 'OPTIONS') return next();
-    const user = verifyToken(tokenFrom(req));
+    const { id, viaCookie } = sessionFrom(req);
+    // A change made with the browser's cookie must come from this app's own pages.
+    if (viaCookie && !SAFE_METHODS.has(req.method) && req.get(CLIENT_HEADER) !== 'web') {
+        return res.status(403).json({ success: false, message: 'Request refused. Please reload the page.', code: 'CLIENT_HEADER_REQUIRED' });
+    }
+    const user = verifyToken(id);
     if (user) {
         req.user = user;
         return next();
@@ -175,6 +220,12 @@ const requireRole = (...roles) => (req, res, next) => {
 module.exports = {
     issueToken,
     verifyToken,
+    endSession,
+    endUserSessions,
+    sessionIdFromCookie,
+    setSessionCookie,
+    clearSessionCookie,
+    SESSION_COOKIE,
     hashPassword,
     checkPassword,
     loginLockedFor,
