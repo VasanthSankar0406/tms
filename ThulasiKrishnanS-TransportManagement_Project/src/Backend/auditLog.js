@@ -1,8 +1,9 @@
 // Activity log (finding F14). After a request that changed something succeeds, and after
 // every sign-in attempt, one row goes into audit_log (migrations/002_audit_log.sql):
 // who, role, action, record (IDs in the address), the NAMES of the fields sent (never their
-// values), status code, client address. Reads and refused changes are not logged, nor GPS
-// location updates (every few seconds). A failed log write is reported in the server log.
+// values), status code, client address. Reads (except personal-data downloads) and refused
+// changes are not logged, nor GPS location updates (every few seconds). A failed log write
+// is reported in the server log.
 // Limits: written just after the change, not in the same database transaction, and old values
 // are not kept.
 'use strict';
@@ -12,6 +13,8 @@ const NOT_LOGGED = new Set([
     'POST /api/delay-monitoring/simulate-step'
 ]);
 const ALWAYS_LOGGED = new Set(['POST /login']); // also failed attempts
+// Reads that hand out personal data are recorded too (S17): who downloaded whose record.
+const LOGGED_READS = new Set(['GET /api/privacy/export/:kind/:id', 'GET /api/internships/:id/letter']);
 const MAX_FIELDS = 100;
 
 const INSERT = 'INSERT INTO audit_log (actor, role, action, record_key, fields, outcome, client_address) VALUES (?, ?, ?, ?, ?, ?, ?)';
@@ -20,6 +23,7 @@ function entryFor(req, res) {
     if (!req.route) return null; // no route matched
     const action = `${req.method} ${req.baseUrl || ''}${req.route.path}`;
     if (NOT_LOGGED.has(action)) return null;
+    if (req.method === 'GET' && !LOGGED_READS.has(action)) return null;
     if (res.statusCode >= 400 && !ALWAYS_LOGGED.has(action)) return null;
     const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
     const signingIn = action === 'POST /login';
@@ -32,7 +36,7 @@ function entryFor(req, res) {
 
 /** Use after the body parsers, before sign-in checks (so sign-in attempts are seen). */
 function auditChanges(req, res, next) {
-    if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
+    if (req.method === 'OPTIONS' || req.method === 'HEAD') return next();
     res.on('finish', () => {
         const entry = entryFor(req, res);
         if (!entry) return;
@@ -44,7 +48,6 @@ function auditChanges(req, res, next) {
     return next();
 }
 
-/** Start-up check: the table must exist (it is created by a person, not by the application). */
 // The start-up check that the audit_log table exists is in schemaCheck.js (F40).
 
 module.exports = { auditChanges };

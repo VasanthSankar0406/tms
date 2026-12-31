@@ -80,6 +80,35 @@ test('sign-in attempts are logged, succeeded or not, without the password', asyn
     expect(all).not.toContain('"password"');
 });
 
+// S17: downloads of personal data are reads, but are recorded: who downloaded whose data.
+test('a personal-data export and a letter download are logged with who and whose record', async () => {
+    audit = [];
+    const PDF = Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.alloc(50, 32)]);
+    app.locals.connection = fakePool((sql, params) => {
+        const q = sql.replace(/\s+/g, ' ').trim();
+        if (/^INSERT INTO audit_log/.test(q)) { audit.push(params); return [{ affectedRows: 1 }]; }
+        if (/FROM traveller WHERE rollno = \?/.test(q)) return [[{ rollno: params[0], name: 'Test Student' }]];
+        if (/FROM app_records WHERE id = \? AND record_type = \?/.test(q)) return [[{ id: 7, record_key: 'intern-test', payload: JSON.stringify({ rollno: 'TEST-S01', letter_id: 5 }) }]];
+        if (/FROM internship_letter WHERE id = \?/.test(q)) return [[{ id: 5, file_name: 'letter.pdf', mime_type: 'application/pdf', file_size: PDF.length, data: PDF }]];
+        return [[]];
+    }).pool;
+    expect((await request(app).get('/api/privacy/export/traveller/TEST-S01').set('Authorization', `Bearer ${adminToken}`)).status).toBe(200);
+    expect((await request(app).get('/api/internships/7/letter').set('Authorization', `Bearer ${adminToken}`)).status).toBe(200);
+    await settle();
+    expect(audit.map((e) => [e[0], e[2], e[3], e[5]])).toEqual([
+        ['admin@example.test', 'GET /api/privacy/export/:kind/:id', JSON.stringify({ kind: 'traveller', id: 'TEST-S01' }), 200],
+        ['admin@example.test', 'GET /api/internships/:id/letter', JSON.stringify({ id: '7' }), 200]
+    ]);
+});
+
+test('a refused export is not logged as a download', async () => {
+    useDatabase();
+    const driverToken = issueToken({ sub: 'TEST-D01', role: 'driver', name: 'Test Driver', vehicleId: 'TEST-BUS-01' }).token;
+    await request(app).get('/api/privacy/export/traveller/TEST-S01').set('Authorization', `Bearer ${driverToken}`);
+    await settle();
+    expect(audit).toEqual([]);
+});
+
 test('GPS location updates are not logged', async () => {
     useDatabase();
     await request(app).post('/api/updateDeviceLocation').send({ imei: 'TEST-IMEI-1', latitude: 9.1, longitude: 77.8 });
