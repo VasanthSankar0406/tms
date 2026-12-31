@@ -12,8 +12,9 @@ const dup = () => Object.assign(new Error('Duplicate entry'), { code: 'ER_DUP_EN
  * fees: [{ rollno, total_fee, paid_amount }] stored as bus_fee records.
  * travellers: [{ id, name, rollno, routeid }] rows of the traveller table.
  * routeFees: { routeid: fee } stored as bus_route_fee records.
+ * more(sql, params): answers for other tables (return undefined for "not mine").
  */
-function feeDatabase(app, { fees = [], travellers = [], routeFees = {} } = {}) {
+function feeDatabase(app, { fees = [], travellers = [], routeFees = {}, more = null } = {}) {
     let nextId = 100;
     const rows = new Map(); // id -> { id, type, key, payload }
     const put = (type, key, payload) => { const id = nextId++; rows.set(id, { id, type, key: String(key), payload: JSON.stringify(payload) }); return id; };
@@ -96,6 +97,12 @@ function feeDatabase(app, { fees = [], travellers = [], routeFees = {} } = {}) {
             const t = travellers.find((x) => x.rollno.toLowerCase() === String(params[0]).toLowerCase());
             return [t ? [{ ...t }] : []];
         }
+        // Activity log entries (auditLog.js, F14) are checked in tests/audit-log.test.js.
+        if (/^INSERT INTO audit_log /.test(q)) return [{ affectedRows: 1, insertId: 1 }];
+        if (more) {
+            const answer = more(q, params, conn);
+            if (answer !== undefined) return answer;
+        }
         throw new Error(`fee test database: unexpected query: ${q}`);
     };
     const { pool } = fakePool(respond, { onTransaction });
@@ -108,7 +115,8 @@ function feeDatabase(app, { fees = [], travellers = [], routeFees = {} } = {}) {
         otherFeeId: fees[1] && ids[fees[1].rollno],
         fee: (idOrRoll = fees[0] && fees[0].rollno) => (typeof idOrRoll === 'number' ? JSON.parse(rows.get(idOrRoll).payload) : record('bus_fee', idOrRoll)),
         payments: () => [...rows.values()].filter((x) => x.type === 'bus_fee_payment').map((x) => ({ key: x.key, ...JSON.parse(x.payload) })),
-        count: (type) => [...rows.values()].filter((x) => x.type === type).length
+        count: (type) => [...rows.values()].filter((x) => x.type === type).length,
+        record
     };
 }
 

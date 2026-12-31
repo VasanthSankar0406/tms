@@ -141,17 +141,44 @@ function buildSeats(capacity) {
     return seats;
 }
 
-async function seatingFor(connection, vehicle) {
-    let seating = await getRecord(connection, 'bus_seating', vehicle.vehicleid);
+const newSeating = (vehicle) => {
     const capacity = Number(vehicle.seatcapacity) || 40;
-    if (!seating) {
-        seating = {
-            vehicleid: String(vehicle.vehicleid), registrationno: vehicle.registrationno,
-            vehicletype: vehicle.vehicletype, capacity, routeid: vehicle.routeid,
-            routename: vehicle.routename || `Route ${vehicle.routeid || ''}`,
-            seats: buildSeats(capacity)
-        };
-    } else if (Array.isArray(seating.seats) && seating.seats.length < capacity) {
+    return {
+        vehicleid: String(vehicle.vehicleid), registrationno: vehicle.registrationno,
+        vehicletype: vehicle.vehicletype, capacity, routeid: vehicle.routeid,
+        routename: vehicle.routename || `Route ${vehicle.routeid || ''}`,
+        seats: buildSeats(capacity)
+    };
+};
+
+async function seatingFor(connection, vehicle) {
+    const seating = await getRecord(connection, 'bus_seating', vehicle.vehicleid);
+    return seating ? grownSeating(seating, vehicle) : newSeating(vehicle);
+}
+
+// Traveller columns the seat screen uses (finding F21: not SELECT *).
+const SEAT_TRAVELLER_COLUMNS = 'id, name, rollno, role, branch, year, stage_name, point, phoneno, routeid';
+
+/**
+ * Inside a transaction: the bus's seat plan, locked until commit (finding F21), so two admins
+ * changing seats at the same moment cannot overwrite each other. Returns { id, seating }.
+ */
+async function lockedSeating(tx, vehicle) {
+    const key = String(vehicle.vehicleid);
+    try {
+        // Make sure the plan exists, so there is a row to lock (the unique key stops a double).
+        await tx.promise().query('INSERT INTO app_records (record_type, record_key, payload) VALUES (?, ?, ?)', ['bus_seating', key, JSON.stringify(newSeating(vehicle))]);
+    } catch (error) {
+        if (error.code !== 'ER_DUP_ENTRY') throw error;
+    }
+    const [rows] = await tx.promise().query('SELECT id, record_key, payload FROM app_records WHERE record_type = ? AND record_key = ? LIMIT 1 FOR UPDATE', ['bus_seating', key]);
+    const { id: _id, record_key: _key, ...payload } = parsePayload(rows[0]);
+    return { id: Number(rows[0].id), seating: grownSeating(payload, vehicle) };
+}
+
+function grownSeating(seating, vehicle) {
+    const capacity = Number(vehicle.seatcapacity) || 40;
+    if (Array.isArray(seating.seats) && seating.seats.length < capacity) {
         const oldSeats = new Map(seating.seats.map((seat) => [seat.seat_no, seat]));
         seating.seats = buildSeats(capacity).map((seat) => ({ ...seat, ...(oldSeats.get(seat.seat_no) || {}) }));
         seating.capacity = capacity;
@@ -490,7 +517,7 @@ router.get('/api/bus-seating/:vehicleid', async (req, res) => {
         const vehicle = await vehicleDetails(connection, req.params.vehicleid);
         if (!vehicle) return res.status(404).json({ success: false, message: 'Vehicle not found' });
         const seating = await seatingFor(connection, vehicle);
-        const [travellers] = await connection.promise().query('SELECT * FROM traveller WHERE routeid = ? ORDER BY name', [vehicle.routeid]);
+        const [travellers] = await connection.promise().query(`SELECT ${SEAT_TRAVELLER_COLUMNS} FROM traveller WHERE routeid = ? ORDER BY name`, [vehicle.routeid]);
         const occupied = new Set(seating.seats.filter(s => s.is_occupied).map(s => Number(s.traveller_id)));
         const unassignedPassengers = travellers.filter(t => !occupied.has(Number(t.id)));
         const occupiedCount = seating.seats.filter(s => s.is_occupied).length;
@@ -547,19 +574,22 @@ router.post('/api/bus-seating/allocate', async (req, res) => {
         const connection = connectionOf(req);
         const vehicle = await vehicleDetails(connection, vehicleid);
         if (!vehicle) return res.status(404).json({ success: false, message: 'Vehicle not found' });
-        const seating = await seatingFor(connection, vehicle);
-        const seat = seating.seats.find(item => item.seat_no === seat_no);
-        if (!seat) return res.status(404).json({ success: false, message: `Seat ${seat_no} not found` });
-        const [rows] = await connection.promise().query('SELECT * FROM traveller WHERE id = ? LIMIT 1', [traveller_id]);
+        const [rows] = await connection.promise().query(`SELECT ${SEAT_TRAVELLER_COLUMNS} FROM traveller WHERE id = ? LIMIT 1`, [traveller_id]);
         const passenger = rows[0];
         if (!passenger) return res.status(404).json({ success: false, message: 'Passenger not found' });
         if (String(passenger.routeid) !== String(vehicle.routeid)) return res.status(400).json({ success: false, message: 'Passenger is not assigned to this vehicle route' });
-        if (seat.is_occupied && Number(seat.traveller_id) !== Number(passenger.id)) return res.status(409).json({ success: false, message: 'Seat is already occupied' });
-        seating.seats.forEach(item => { if (Number(item.traveller_id) === Number(passenger.id)) clearSeat(item); });
-        putPassengerInSeat(seat, passenger);
-        const saved = await saveRecord(connection, 'bus_seating', vehicleid, seating);
-        res.json({ success: true, message: `Seat ${seat_no} allocated to ${passenger.name} (${passenger.rollno}).`, seat, seating: saved });
-    } catch (error) { fail(res, error); }
+        const result = await withTransaction(connection, async (tx) => {
+            const { id, seating } = await lockedSeating(tx, vehicle);
+            const seat = seating.seats.find(item => item.seat_no === seat_no);
+            if (!seat) throw new Refused(404, `Seat ${seat_no} not found`);
+            if (seat.is_occupied && Number(seat.traveller_id) !== Number(passenger.id)) throw new Refused(409, 'Seat is already occupied');
+            seating.seats.forEach(item => { if (Number(item.traveller_id) === Number(passenger.id)) clearSeat(item); });
+            putPassengerInSeat(seat, passenger);
+            await updateRecord(tx, 'bus_seating', id, seating);
+            return { seat, seating: { ...seating, id } };
+        });
+        res.json({ success: true, message: `Seat ${seat_no} allocated to ${passenger.name} (${passenger.rollno}).`, ...result });
+    } catch (error) { refusedOrFail(res, error); }
 });
 
 router.post('/api/bus-seating/deallocate', async (req, res) => {
@@ -568,14 +598,17 @@ router.post('/api/bus-seating/deallocate', async (req, res) => {
         const connection = connectionOf(req);
         const vehicle = await vehicleDetails(connection, vehicleid);
         if (!vehicle) return res.status(404).json({ success: false, message: 'Vehicle not found' });
-        const seating = await seatingFor(connection, vehicle);
-        const seat = seating.seats.find(item => item.seat_no === seat_no);
-        if (!seat) return res.status(404).json({ success: false, message: `Seat ${seat_no} not found` });
-        const previousPassenger = seat.passenger_name || 'Passenger';
-        clearSeat(seat);
-        await saveRecord(connection, 'bus_seating', vehicleid, seating);
+        const { seat, previousPassenger } = await withTransaction(connection, async (tx) => {
+            const { id, seating } = await lockedSeating(tx, vehicle);
+            const found = seating.seats.find(item => item.seat_no === seat_no);
+            if (!found) throw new Refused(404, `Seat ${seat_no} not found`);
+            const previous = found.passenger_name || 'Passenger';
+            clearSeat(found);
+            await updateRecord(tx, 'bus_seating', id, seating);
+            return { seat: found, previousPassenger: previous };
+        });
         res.json({ success: true, message: `Seat ${seat_no} is now available (previously assigned to ${previousPassenger}).`, seat });
-    } catch (error) { fail(res, error); }
+    } catch (error) { refusedOrFail(res, error); }
 });
 
 router.post('/api/bus-seating/auto-allocate', async (req, res) => {
@@ -584,19 +617,22 @@ router.post('/api/bus-seating/auto-allocate', async (req, res) => {
         const connection = connectionOf(req);
         const vehicle = await vehicleDetails(connection, vehicleid);
         if (!vehicle) return res.status(404).json({ success: false, message: 'Vehicle not found' });
-        const seating = await seatingFor(connection, vehicle);
-        const [passengers] = await connection.promise().query('SELECT * FROM traveller WHERE routeid = ? ORDER BY name', [vehicle.routeid]);
-        const assigned = new Set(seating.seats.filter(s => s.is_occupied).map(s => Number(s.traveller_id)));
-        const available = seating.seats.filter(s => !s.is_occupied);
-        let allocatedCount = 0;
-        for (const passenger of passengers) {
-            if (assigned.has(Number(passenger.id)) || !available.length) continue;
-            putPassengerInSeat(available.shift(), passenger);
-            allocatedCount++;
-        }
-        await saveRecord(connection, 'bus_seating', vehicleid, seating);
+        const [passengers] = await connection.promise().query(`SELECT ${SEAT_TRAVELLER_COLUMNS} FROM traveller WHERE routeid = ? ORDER BY name`, [vehicle.routeid]);
+        const allocatedCount = await withTransaction(connection, async (tx) => {
+            const { id, seating } = await lockedSeating(tx, vehicle);
+            const assigned = new Set(seating.seats.filter(s => s.is_occupied).map(s => Number(s.traveller_id)));
+            const available = seating.seats.filter(s => !s.is_occupied);
+            let count = 0;
+            for (const passenger of passengers) {
+                if (assigned.has(Number(passenger.id)) || !available.length) continue;
+                putPassengerInSeat(available.shift(), passenger);
+                count++;
+            }
+            await updateRecord(tx, 'bus_seating', id, seating);
+            return count;
+        });
         res.json({ success: true, message: `Auto-allocated ${allocatedCount} passenger(s).`, allocatedCount });
-    } catch (error) { fail(res, error); }
+    } catch (error) { refusedOrFail(res, error); }
 });
 
 // Bus washing schedule records
