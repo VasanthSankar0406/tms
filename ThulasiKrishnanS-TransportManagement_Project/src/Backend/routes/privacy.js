@@ -355,7 +355,9 @@ async function safeQuery(connection, sql, params) {
         const [rows] = await connection.promise().query(sql, params);
         return rows;
     } catch (error) {
-        return { unavailable: error.message };
+        // F36: the database's own text stays in the server log.
+        console.error('Privacy export: a part could not be read:', error.code || error.message);
+        return { unavailable: 'This part could not be read. Ask the office to try again.' };
     }
 }
 

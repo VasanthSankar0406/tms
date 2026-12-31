@@ -110,9 +110,9 @@ async function materializeFeeRoster(connection) {
 
 async function saveRouteFee(connection, routeid, feeAmount) {
     const fee = Number(feeAmount);
-    if (!Number.isFinite(fee) || fee <= 0) throw new Error('Enter a route fee greater than zero');
+    if (!Number.isFinite(fee) || fee <= 0) throw new Refused(400, 'Enter a route fee greater than zero');
     const [[route]] = await connection.promise().query('SELECT routeid, routename, city FROM route WHERE routeid = ? LIMIT 1', [routeid]);
-    if (!route) throw new Error('Route was not found');
+    if (!route) throw new Refused(400, 'Route was not found');
     await saveRecord(connection, 'bus_route_fee', routeid, {
         routeid, routename: route.routename, city: route.city, fee_amount: fee
     });
@@ -216,8 +216,9 @@ router.put('/api/bus-route-fees/:routeid', async (req, res) => {
         const roster = await materializeFeeRoster(connection);
         res.json({ success: true, message: 'Route bus fee saved.', count: roster.filter((fee) => String(fee.routeid) === String(req.params.routeid)).length });
     } catch (error) {
-        const status = /Route was not found|greater than zero/.test(error.message) ? 400 : 500;
-        res.status(status).json({ success: false, message: error.message });
+        // F36: only the messages written above for the person; a database error gets fail()'s fixed text.
+        if (error instanceof Refused) return res.status(error.status).json({ success: false, message: error.message });
+        return fail(res, error);
     }
 });
 
