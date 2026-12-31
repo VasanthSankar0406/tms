@@ -3,6 +3,7 @@ const router = express.Router();
 const {
     listRecords, getRecord, saveRecord, updateRecord, deleteRecord, saveNotification
 } = require('../dbRecords');
+const { acceptFields, text, date, oneOf } = require('../fieldRules');
 const internshipStore = require('../internshipStore');
 const crypto = require('crypto');
 const { withTransaction } = require('../dbPool');
@@ -700,16 +701,39 @@ router.post('/api/bus-washing', async (req, res) => {
     } catch (error) { fail(res, error); }
 });
 
+// Fields an admin may change on a washing schedule (finding F20). Everything else in the
+// stored record (bus, registration, completion history) is set by the server.
+const WASH_FIELDS = {
+    scheduled_date: date(), scheduled_time: text(20), wash_type: text(100), service_bay: text(100),
+    cleaner_incharge: text(100), remarks: text(1000), status: oneOf(['Scheduled', 'In Progress', 'Completed'])
+};
+
+function washingChanges(body, record) {
+    if (body.vehicleid !== undefined && body.vehicleid !== null && String(body.vehicleid) !== String(record.vehicleid)) {
+        return { problem: 'The bus of a washing schedule cannot be changed. Delete this schedule and add one for the other bus.' };
+    }
+    return acceptFields(body, WASH_FIELDS);
+}
+
 router.put('/api/bus-washing/:id', async (req, res) => {
     try {
         const connection = connectionOf(req);
         const record = await recordById(connection, 'bus_washing', req.params.id);
         if (!record) return res.status(404).json({ success: false, message: 'Washing schedule record not found' });
-        if (req.body.status === 'Completed' && record.scheduled_date > todayString() && !req.body.force) {
+        const body = req.body || {};
+        const { changes, problem } = washingChanges(body, record);
+        if (problem) return res.status(400).json({ success: false, message: problem });
+        const early = changes.status === 'Completed' && record.scheduled_date > todayString();
+        if (early && body.force !== true) {
             return res.status(400).json({ success: false, message: `This bus is not due for washing until ${record.scheduled_date}.` });
         }
-        const updated = { ...record, ...req.body };
-        if (req.body.status === 'Completed') {
+        const { id: _id, record_key: _key, ...stored } = record;
+        const updated = { ...stored, ...changes };
+        if (changes.status === 'Completed') {
+            // Who completed it, and whether it was before the due date (admin override, recorded).
+            updated.completed_by = req.user.sub;
+            updated.completed_early = early;
+            updated.early_due_date = early ? record.scheduled_date : null;
             const completedDate = todayString();
             const nextDate = addDaysToDate(completedDate, 30);
             updated.last_completed_at = `${completedDate} ${new Date().toTimeString().slice(0, 8)}`;
@@ -721,7 +745,7 @@ router.put('/api/bus-washing/:id', async (req, res) => {
             updated.cycle_initialized = true;
         }
         await updateRecord(connection, 'bus_washing', req.params.id, updated);
-        res.json({ success: true, message: `Bus ${updated.vehicleid} washing schedule updated.`, record: updated });
+        res.json({ success: true, message: `Bus ${updated.vehicleid} washing schedule updated.`, record: { ...updated, id: record.id } });
     } catch (error) { fail(res, error); }
 });
 

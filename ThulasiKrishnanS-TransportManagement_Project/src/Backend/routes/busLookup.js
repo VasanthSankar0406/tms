@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { listRecords, getRecord, saveRecord, updateRecord, deleteRecord, saveNotification } = require('../dbRecords');
 const { withTransaction } = require('../dbPool');
+const { acceptFields, text, date, number, oneOf } = require('../fieldRules');
 
 const normalize = (value) => String(value || '').trim().toLowerCase();
 const like = (value) => `%${String(value || '').trim()}%`;
@@ -157,13 +158,22 @@ router.post('/api/maintenance', async (req, res) => {
     } catch (error) { fail(res, error); }
 });
 
+const MAINTENANCE_FIELDS = {
+    vehicleid: text(50), service_type: text(200), service_date: date(), next_due_date: date({ nullable: true }),
+    cost: number({ min: 0, max: 10000000 }), vendor: text(200), remarks: text(1000),
+    status: oneOf(['Scheduled', 'Upcoming', 'Completed', 'Overdue'])
+};
+
 router.put('/api/maintenance/:id', async (req, res) => {
     try {
         const connection = req.app.locals.connection.promise();
         const [rows] = await connection.query('SELECT id, record_key, payload FROM app_records WHERE id = ? AND record_type = ?', [req.params.id, 'maintenance']);
         if (!rows.length) return res.status(404).json({ success: false, message: 'Maintenance record not found' });
         const payload = typeof rows[0].payload === 'string' ? JSON.parse(rows[0].payload) : rows[0].payload;
-        const updated = { ...payload, ...req.body };
+        // Only the fields the maintenance screen edits, checked (finding F20).
+        const { changes, problem } = acceptFields(req.body, MAINTENANCE_FIELDS);
+        if (problem) return res.status(400).json({ success: false, message: problem });
+        const updated = { ...payload, ...changes };
         await updateRecord(req.app.locals.connection, 'maintenance', req.params.id, updated);
         res.json({ success: true, message: 'Maintenance record updated successfully!', record: { ...updated, id: Number(req.params.id) } });
     } catch (error) { fail(res, error); }
@@ -278,9 +288,19 @@ router.put('/api/breakdown-history/:id', async (req, res) => {
         const [rows] = await connection.query('SELECT payload FROM app_records WHERE id = ? AND record_type = ?', [req.params.id, 'bus_change_notification']);
         if (!rows.length) return res.status(404).json({ success: false, message: 'Breakdown record not found' });
         const payload = typeof rows[0].payload === 'string' ? JSON.parse(rows[0].payload) : rows[0].payload;
-        const updated = { ...payload, ...req.body };
+        // The only change the screen makes is "resolved"; the time and person come from the
+        // server, and a breakdown is resolved once (finding F20).
+        // Other fields in the request are ignored.
+        const body = req.body || {};
+        if (body.status !== 'Resolved') {
+            return res.status(400).json({ success: false, message: 'A breakdown record can only be marked as Resolved.' });
+        }
+        if (payload.status === 'Resolved') {
+            return res.status(409).json({ success: false, message: 'This breakdown was already resolved.' });
+        }
+        const updated = { ...payload, status: 'Resolved', resolved_at: new Date().toISOString(), resolved_by: req.user.sub };
         await updateRecord(req.app.locals.connection, 'bus_change_notification', req.params.id, updated);
-        if (req.body.status === 'Resolved' && payload.broken_vehicleid) {
+        if (payload.broken_vehicleid) {
             await saveRecord(req.app.locals.connection, 'vehicle_status', payload.broken_vehicleid, { vehicleid: payload.broken_vehicleid, status: 'Active' });
         }
         res.json({ success: true, message: 'Breakdown record updated successfully!', record: { ...updated, id: Number(req.params.id) } });
