@@ -2,6 +2,34 @@ const express = require('express');
 const { endUserSessions, endDriverSessionsNotOnBus } = require('../authToken');
 const crypto = require('crypto');
 const { withTransaction } = require('../dbPool');
+
+// Finding F12: a check that a bus has a free seat, or a route a free stage, is only good while
+// nobody else changes that route. Each such change locks the route row (SELECT ... FOR UPDATE)
+// inside a transaction, checks, and writes, so two requests at once are taken one after the other.
+class Refused extends Error {
+    constructor(status, body) { super(body.message); this.status = status; this.body = body; }
+}
+const lockRoute = async (tx, routeid) => {
+    const [[route]] = await tx.promise().query('SELECT routeid, routename, city FROM route WHERE routeid = ? LIMIT 1 FOR UPDATE', [routeid]);
+    return route || null;
+};
+const MAX_IMPORT_ROWS = 5000;
+
+// Lock the route, check it has room for one more stage (leaving out exceptStageId, a stage
+// being moved), then run write(q) with q = the transaction's promise API. Answers 400 if the
+// route is missing or full.
+const changeStageOnRoute = (connection, routeid, exceptStageId, refusal, write) => withTransaction(connection, async (tx) => {
+    if (!(await lockRoute(tx, routeid))) throw new Refused(400, { success: false, message: 'Selected route does not exist' });
+    const [rows] = exceptStageId
+        ? await tx.promise().query('SELECT r.totalstages, COUNT(s.stageid) AS currentstages FROM route r LEFT JOIN stage s ON r.routeid = s.routeid AND s.stageid <> ? WHERE r.routeid = ? GROUP BY r.routeid, r.totalstages', [exceptStageId, routeid])
+        : await tx.promise().query('SELECT r.totalstages, COUNT(s.stageid) AS currentstages FROM route r LEFT JOIN stage s ON r.routeid = s.routeid WHERE r.routeid = ? GROUP BY r.routeid, r.totalstages', [routeid]);
+    const totalStages = Number(rows[0] && rows[0].totalstages) || 0;
+    const currentStages = Number(rows[0] && rows[0].currentstages) || 0;
+    if (totalStages > 0 && currentStages >= totalStages) {
+        throw new Refused(400, { success: false, message: refusal(currentStages, totalStages) });
+    }
+    return write(tx.promise());
+});
 const { saveRecord } = require('../dbRecords');
 const router = express.Router();
 
@@ -467,56 +495,36 @@ router.post('/addTraveller', (req, res) => {
             });
         }
 
-        const promiseConnection = connection.promise();
-        const [[stageMatch]] = await promiseConnection.query(
-            'SELECT stageid FROM stage WHERE routeid = ? AND LOWER(TRIM(stagename)) = LOWER(TRIM(?)) LIMIT 1', [resolvedRouteId, stage_name]
-        );
-        if (!stageMatch) {
-            const [[route]] = await promiseConnection.query('SELECT routeid, routename, city FROM route WHERE routeid = ? LIMIT 1', [resolvedRouteId]);
-            await createRouteStage(connection, route, stage_name);
-        }
-        const [[busCapacity]] = await promiseConnection.query(
-            'SELECT COALESCE(SUM(seatcapacity), 0) AS capacity FROM (SELECT vehicleid, MAX(seatcapacity) AS seatcapacity FROM vehicle WHERE routeid = ? GROUP BY vehicleid) AS unique_buses', [resolvedRouteId]
-        );
-        const [[occupancy]] = await promiseConnection.query(
-            'SELECT COUNT(DISTINCT rollno) AS assigned FROM traveller WHERE routeid = ?', [resolvedRouteId]
-        );
-        if (!Number(busCapacity.capacity) || Number(occupancy.assigned) >= Number(busCapacity.capacity)) {
-            return res.status(409).json({ success: false, message: 'This route bus is full. The traveller was not allocated.' });
-        }
-
-        const query = `
-            INSERT INTO traveller (
-                name, rollno, role, year, stafftype, branch, phoneno, city, place, stage_name, point, routeid
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `;
-
-        connection.query(query, [name, rollno, role, year || null, stafftype || null, branch || null, phoneno || null, city, place, stage_name, point, resolvedRouteId], (err, results) => {
-            if (err) {
-                console.error('Database error:', err);
-                if (err.code === 'ER_DUP_ENTRY') {
-                    return res.status(409).json({
-                        success: false,
-                        message: 'Roll Number already exists'
-                    });
+        try {
+            await withTransaction(connection, async (tx) => {
+                const q = tx.promise();
+                const route = await lockRoute(tx, resolvedRouteId);
+                if (!route) throw new Refused(400, { success: false, message: `Invalid route: ${traveller.routeid}` });
+                const [[busCapacity]] = await q.query(
+                    'SELECT COALESCE(SUM(seatcapacity), 0) AS capacity FROM (SELECT vehicleid, MAX(seatcapacity) AS seatcapacity FROM vehicle WHERE routeid = ? GROUP BY vehicleid) AS unique_buses', [resolvedRouteId]
+                );
+                const [[occupancy]] = await q.query(
+                    'SELECT COUNT(DISTINCT rollno) AS assigned FROM traveller WHERE routeid = ?', [resolvedRouteId]
+                );
+                if (!Number(busCapacity.capacity) || Number(occupancy.assigned) >= Number(busCapacity.capacity)) {
+                    throw new Refused(409, { success: false, message: 'This route bus is full. The traveller was not allocated.' });
                 }
-                if (err.code === 'ER_NO_REFERENCED_ROW_2') {
-                    return res.status(400).json({
-                        success: false,
-                        message: `Invalid route: ${traveller.routeid}`
-                    });
-                }
-                return res.status(500).json({
-                    success: false,
-                    message: 'Database error'
-                });
-            }
-
-            return res.json({
-                success: true,
-                message: 'Traveller added successfully'
+                const [[stageMatch]] = await q.query(
+                    'SELECT stageid FROM stage WHERE routeid = ? AND LOWER(TRIM(stagename)) = LOWER(TRIM(?)) LIMIT 1', [resolvedRouteId, stage_name]
+                );
+                if (!stageMatch) await createRouteStage(tx, route, stage_name);
+                await q.query(
+                    'INSERT INTO traveller (name, rollno, role, year, stafftype, branch, phoneno, city, place, stage_name, point, routeid) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                    [name, rollno, role, year || null, stafftype || null, branch || null, phoneno || null, city, place, stage_name, point, resolvedRouteId]
+                );
             });
-        });
+        } catch (err) {
+            if (err instanceof Refused) return res.status(err.status).json(err.body);
+            if (err.code === 'ER_DUP_ENTRY') return res.status(409).json({ success: false, message: 'Roll Number already exists' });
+            if (err.code === 'ER_NO_REFERENCED_ROW_2') return res.status(400).json({ success: false, message: `Invalid route: ${traveller.routeid}` });
+            throw err;
+        }
+        return res.json({ success: true, message: 'Traveller added successfully' });
     })().catch((error) => {
         console.error('Traveller add error:', error);
         return res.status(500).json({
@@ -909,66 +917,17 @@ router.put('/updateStage/:stageid', (req, res) => {
         });
     }
 
-    const connection = req.app.locals.connection;
-    const capacityQuery = `
-        SELECT
-            r.totalstages,
-            COUNT(s.stageid) AS currentstages
-        FROM route r
-        LEFT JOIN stage s ON r.routeid = s.routeid AND s.stageid <> ?
-        WHERE r.routeid = ?
-        GROUP BY r.routeid, r.totalstages
-    `;
-
-    connection.query(capacityQuery, [stageid, routeid], (capacityErr, capacityResults) => {
-        if (capacityErr) {
-            console.error('Database error:', capacityErr);
-            return res.status(500).json({
-                success: false,
-                message: 'Database error'
-            });
+    changeStageOnRoute(req.app.locals.connection, routeid, stageid,
+        (current, total) => `Cannot assign this stage. Route ${routeid} already has ${current} of ${total} stages.`,
+        async (q) => {
+            const [results] = await q.query('UPDATE stage SET stagename = ?, city = ?, routeid = ?, arrivaltime = ?, departuretime = ?, fee = ? WHERE stageid = ?',
+                [stagename, city, routeid, arrivaltime, departuretime, fee, stageid]);
+            if (results.affectedRows === 0) throw new Refused(404, { success: false, message: 'Stage not found' });
         }
-
-        if (capacityResults.length === 0) {
-            return res.status(400).json({
-                success: false,
-                message: 'Selected route does not exist'
-            });
-        }
-
-        const totalStages = Number(capacityResults[0].totalstages) || 0;
-        const currentStages = Number(capacityResults[0].currentstages) || 0;
-
-        if (totalStages > 0 && currentStages >= totalStages) {
-            return res.status(400).json({
-                success: false,
-                message: `Cannot assign this stage. Route ${routeid} already has ${currentStages} of ${totalStages} stages.`
-            });
-        }
-
-        const query = 'UPDATE stage SET stagename = ?, city = ?, routeid = ?, arrivaltime = ?, departuretime = ?, fee = ? WHERE stageid = ?';
-
-        connection.query(query, [stagename, city, routeid, arrivaltime, departuretime, fee, stageid], (err, results) => {
-        if (err) {
-            console.error('Database error:', err);
-            return res.status(500).json({
-                success: false,
-                message: 'Database error'
-            });
-        }
-
-        if (results.affectedRows === 0) {
-            return res.status(404).json({
-                success: false,
-                message: 'Stage not found'
-            });
-        }
-
-        return res.json({
-            success: true,
-            message: 'Stage updated successfully'
-        });
-        });
+    ).then(() => res.json({ success: true, message: 'Stage updated successfully' }), (err) => {
+        if (err instanceof Refused) return res.status(err.status).json(err.body);
+        console.error('Database error:', err);
+        return res.status(500).json({ success: false, message: 'Database error' });
     });
 });
 
@@ -1664,11 +1623,11 @@ router.post('/importTravellers', (req, res) => {
             message: 'Invalid data format. Expected an array of travellers.'
         });
     }
+    if (travellers.length > MAX_IMPORT_ROWS) {
+        return res.status(400).json({ success: false, message: `An import can have at most ${MAX_IMPORT_ROWS} rows. Split the file and import each part. Nothing was imported.`, code: 'INVALID_INPUT' });
+    }
 
     (async () => {
-        const promiseConnection = connection.promise();
-        const [routes] = await promiseConnection.query('SELECT routeid, routename, city FROM route');
-        const [stages] = await promiseConnection.query('SELECT routeid, stagename FROM stage');
         const normalizedTravellers = [...new Map(travellers.map((item) => normalizeTravellerPayload({ ...item, role: selectedRole || item.role }))
             .filter((traveller) => traveller.rollno && traveller.name)
             .map((traveller) => [traveller.rollno.toLowerCase(), traveller])).values()];
@@ -1686,6 +1645,14 @@ router.post('/importTravellers', (req, res) => {
             });
         }
 
+        // One transaction for the whole import, with every route row locked, so the seat counts
+        // stay true while it runs and a failure keeps none of the stages or rows it wrote (F12).
+        let preparedTravellers;
+        try {
+            preparedTravellers = await withTransaction(connection, async (tx) => {
+        const promiseConnection = tx.promise();
+        const [routes] = await promiseConnection.query('SELECT routeid, routename, city FROM route FOR UPDATE');
+        const [stages] = await promiseConnection.query('SELECT routeid, stagename FROM stage');
         const [capacityRows] = await promiseConnection.query(`
             SELECT routeid, SUM(seatcapacity) AS capacity
             FROM (SELECT routeid, vehicleid, MAX(seatcapacity) AS seatcapacity FROM vehicle WHERE routeid IS NOT NULL GROUP BY routeid, vehicleid) unique_buses
@@ -1715,7 +1682,7 @@ router.post('/importTravellers', (req, res) => {
                 reason = 'Boarding point matches more than one route';
             } else if (candidates.length === 1 && traveller.stage_name) {
                 selectedRoute = candidates[0];
-                await createRouteStage(connection, selectedRoute, traveller.stage_name);
+                await createRouteStage(tx, selectedRoute, traveller.stage_name);
                 stages.push({ routeid: selectedRoute.routeid, stagename: traveller.stage_name });
                 selectedStage = stages[stages.length - 1];
             } else if (!candidates.length) {
@@ -1770,29 +1737,27 @@ router.post('/importTravellers', (req, res) => {
             traveller.point || null
         ]);
 
-        connection.query(query, [values], (err, results) => {
-            if (err) {
-                console.error('Database error:', err);
-                if (err.code === 'ER_NO_REFERENCED_ROW_2') {
-                    return res.status(400).json({
-                        success: false,
-                        message: 'Import failed because one or more route values do not exist in Route Master.'
-                    });
-                }
-                return res.status(500).json({
+        await promiseConnection.query(query, [values]);
+        return preparedTravellers;
+            });
+        } catch (err) {
+            console.error('Database error during import:', err.code || err.message);
+            if (err.code === 'ER_NO_REFERENCED_ROW_2') {
+                return res.status(400).json({
                     success: false,
-                    message: 'Database error during import'
+                    message: 'Import failed because one or more route values do not exist in Route Master. Nothing was imported.'
                 });
             }
+            return res.status(500).json({ success: false, message: 'Database error during import. Nothing was imported.' });
+        }
 
-            const unallocated = preparedTravellers.filter((traveller) => !traveller.routeid).map(({ rollno, name, city, stage_name, allocationReason }) => ({ rollno, name, city, stage: stage_name, reason: allocationReason }));
-            return res.json({
-                success: true,
-                message: `Imported ${preparedTravellers.length} traveller records`,
-                imported: preparedTravellers.length,
-                allocated: preparedTravellers.length - unallocated.length,
-                unallocated
-            });
+        const unallocated = preparedTravellers.filter((traveller) => !traveller.routeid).map(({ rollno, name, city, stage_name, allocationReason }) => ({ rollno, name, city, stage: stage_name, reason: allocationReason }));
+        return res.json({
+            success: true,
+            message: `Imported ${preparedTravellers.length} traveller records`,
+            imported: preparedTravellers.length,
+            allocated: preparedTravellers.length - unallocated.length,
+            unallocated
         });
     })().catch((error) => {
         console.error('Traveller import error:', error);
@@ -1809,15 +1774,17 @@ router.put('/allocateTraveller/:rollno', (req, res) => {
     if (!routeid || !String(stage || '').trim()) return res.status(400).json({ success: false, message: 'Route and boarding stage are required' });
     const connection = req.app.locals.connection;
     (async () => {
-        const db = connection.promise();
-        const [[route]] = await db.query('SELECT routeid, routename, city FROM route WHERE routeid = ? LIMIT 1', [routeid]);
-        if (!route) return res.status(404).json({ success: false, message: 'Route was not found' });
+        let outcome;
+        try {
+            outcome = await withTransaction(connection, async (tx) => {
+        const db = tx.promise();
+        const route = await lockRoute(tx, routeid);
+        if (!route) throw new Refused(404, { success: false, message: 'Route was not found' });
         const [[traveller]] = await db.query('SELECT id, routeid FROM traveller WHERE rollno = ? LIMIT 1', [rollno]);
-        if (!traveller) return res.status(404).json({ success: false, message: 'Traveller was not found' });
+        if (!traveller) throw new Refused(404, { success: false, message: 'Traveller was not found' });
         const [routeStages] = await db.query('SELECT routeid, stagename FROM stage WHERE routeid = ?', [routeid]);
         const stageMatches = findStageMatches(stage, [route], routeStages);
         const selectedStage = stageMatches[0]?.stagename || String(stage).trim();
-        if (!stageMatches.length) await createRouteStage(connection, route, selectedStage);
 
         const [[busCapacity]] = await db.query(
             'SELECT COALESCE(SUM(seatcapacity), 0) AS capacity FROM (SELECT vehicleid, MAX(seatcapacity) AS seatcapacity FROM vehicle WHERE routeid = ? GROUP BY vehicleid) AS unique_buses', [routeid]
@@ -1826,13 +1793,20 @@ router.put('/allocateTraveller/:rollno', (req, res) => {
             'SELECT COUNT(DISTINCT rollno) AS assigned FROM traveller WHERE routeid = ? AND rollno <> ?', [routeid, rollno]
         );
         if (!Number(busCapacity.capacity) || Number(occupancy.assigned) >= Number(busCapacity.capacity)) {
-            return res.status(409).json({ success: false, message: `This bus is full (${occupancy.assigned}/${busCapacity.capacity} seats). The traveller was not allocated.` });
+            throw new Refused(409, { success: false, message: `This bus is full (${occupancy.assigned}/${busCapacity.capacity} seats). The traveller was not allocated.` });
         }
+        if (!stageMatches.length) await createRouteStage(tx, route, selectedStage);
         const [result] = await db.query(
             'UPDATE traveller SET routeid = ?, stage_name = ?, point = ? WHERE rollno = ?', [routeid, selectedStage, selectedStage, rollno]
         );
-        if (!result.affectedRows) return res.status(400).json({ success: false, message: 'Traveller could not be allocated' });
-        return res.json({ success: true, message: 'Traveller bus route allocated successfully', stageAdded: !stageMatches.length });
+        if (!result.affectedRows) throw new Refused(400, { success: false, message: 'Traveller could not be allocated' });
+        return { stageAdded: !stageMatches.length };
+            });
+        } catch (error) {
+            if (error instanceof Refused) return res.status(error.status).json(error.body);
+            throw error;
+        }
+        return res.json({ success: true, message: 'Traveller bus route allocated successfully', stageAdded: outcome.stageAdded });
     })().catch((error) => {
         console.error('Manual traveller allocation error:', error);
         return res.status(500).json({ success: false, message: 'Database error while allocating traveller' });
@@ -2126,66 +2100,15 @@ router.post('/addStage', (req, res) => {
         });
     }
 
-    const connection = req.app.locals.connection;
-    const capacityQuery = `
-        SELECT
-            r.totalstages,
-            COUNT(s.stageid) AS currentstages
-        FROM route r
-        LEFT JOIN stage s ON r.routeid = s.routeid
-        WHERE r.routeid = ?
-        GROUP BY r.routeid, r.totalstages
-    `;
-
-    connection.query(capacityQuery, [routeId], (capacityErr, capacityResults) => {
-        if (capacityErr) {
-            console.error('Database error:', capacityErr);
-            return res.status(500).json({
-                success: false,
-                message: 'Database error'
-            });
-        }
-
-        if (capacityResults.length === 0) {
-            return res.status(400).json({
-                success: false,
-                message: 'Selected route does not exist'
-            });
-        }
-
-        const totalStages = Number(capacityResults[0].totalstages) || 0;
-        const currentStages = Number(capacityResults[0].currentstages) || 0;
-
-        if (totalStages > 0 && currentStages >= totalStages) {
-            return res.status(400).json({
-                success: false,
-                message: `Cannot add stage. Route ${routeId} already has ${currentStages} of ${totalStages} stages.`
-            });
-        }
-
-        const query = 'INSERT INTO stage (stageid, stagename, city, routeid, arrivaltime, departuretime, fee) VALUES (?, ?, ?, ?, ?, ?, ?)';
-
-        connection.query(query, [stageId, stageName, city, routeId, arrivalTime, departureTime, fee], (err, results) => {
-            if (err) {
-                console.error('Database error:', err);
-                if (err.code === 'ER_DUP_ENTRY') {
-                    return res.status(409).json({
-                        success: false,
-                        message: 'Stage ID already exists'
-                    });
-                }
-                return res.status(500).json({
-                    success: false,
-                    message: 'Database error'
-                });
-            }
-
-            return res.json({
-                success: true,
-                message: 'Stage added successfully',
-                stageId: stageId
-            });
-        });
+    changeStageOnRoute(req.app.locals.connection, routeId, null,
+        (current, total) => `Cannot add stage. Route ${routeId} already has ${current} of ${total} stages.`,
+        (q) => q.query('INSERT INTO stage (stageid, stagename, city, routeid, arrivaltime, departuretime, fee) VALUES (?, ?, ?, ?, ?, ?, ?)',
+            [stageId, stageName, city, routeId, arrivalTime, departureTime, fee])
+    ).then(() => res.json({ success: true, message: 'Stage added successfully', stageId }), (err) => {
+        if (err instanceof Refused) return res.status(err.status).json(err.body);
+        if (err.code === 'ER_DUP_ENTRY') return res.status(409).json({ success: false, message: 'Stage ID already exists' });
+        console.error('Database error:', err);
+        return res.status(500).json({ success: false, message: 'Database error' });
     });
 });
 
