@@ -36,6 +36,8 @@ function useDatabase({ driverRow = ME } = {}) {
         if (/SELECT trip_id, vehicle_id, driver_id FROM bus_trips WHERE trip_id = \?/.test(sql)) {
             return [TRIPS[params[0]] ? [TRIPS[params[0]]] : []];
         }
+        // The activity log entry (auditLog.js, F14) is checked in tests/audit-log.test.js, not counted here.
+        if (/^\s*INSERT INTO audit_log/.test(sql)) return [{ affectedRows: 1, insertId: 1 }];
         if (/^\s*(INSERT|UPDATE|DELETE)/i.test(sql)) { writes.push({ sql, params }); return [{ affectedRows: 1, insertId: 1 }]; }
         return [[]];
     });

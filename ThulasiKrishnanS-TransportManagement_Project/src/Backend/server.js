@@ -50,6 +50,10 @@ const largeJson = express.json({ limit: '10mb' });
 const smallJson = express.json({ limit: '100kb' });
 app.use((req, res, next) => (LARGE_BODY_ROUTES.some((re) => re.test(req.path)) ? largeJson : smallJson)(req, res, next));
 
+// Activity log of changes and sign-in attempts (auditLog.js, finding F14).
+const { auditChanges, requireAuditTable } = require('./auditLog');
+app.use(auditChanges);
+
 // Every API route needs a live sign-in session, except login, health, GPS-device and
 // privacy-notice routes (see PUBLIC_ROUTES in authToken.js).
 const { requireAuth, verifyToken, sessionIdFromCookie, onSessionsEnded } = require('./authToken');
@@ -177,6 +181,7 @@ function start() {
             console.log('Connected to MySQL database successfully');
             ensureTravellerSchema(pool)
                 .then(() => ensureDelayMonitoringSchema(pool))
+                .then(() => requireAuditTable(pool))
                 .then(() => {
                     console.log('Traveller & Delay Monitoring schemas ready');
                     startHttpServer();

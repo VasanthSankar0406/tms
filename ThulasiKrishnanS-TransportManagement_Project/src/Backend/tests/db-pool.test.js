@@ -12,8 +12,11 @@ const { issueToken } = require('../authToken');
 const { withTransaction } = require('../dbPool');
 
 const adminToken = issueToken({ sub: 'admin@example.test', role: 'admin', name: 'admin@example.test' }).token;
-const actions = (events, name) => events.filter((e) => e[0] === name).map((e) => e[1]);
-const ranOn = (events, pattern) => events.filter((e) => e[1] === 'query' && pattern.test(e[2])).map((e) => e[0]);
+// The activity log entry (auditLog.js, F14) is written on the pool after the answer, outside the
+// route's transaction; it is checked in tests/audit-log.test.js, so it is left out here.
+const isAudit = (e) => e[1] === 'query' && /^INSERT INTO audit_log/.test(e[2] || '');
+const actions = (events, name) => events.filter((e) => e[0] === name && !isAudit(e)).map((e) => e[1]);
+const ranOn = (events, pattern) => events.filter((e) => e[1] === 'query' && !isAudit(e) && pattern.test(e[2])).map((e) => e[0]);
 
 describe('withTransaction', () => {
     test('commits on one pooled connection and gives it back', async () => {
