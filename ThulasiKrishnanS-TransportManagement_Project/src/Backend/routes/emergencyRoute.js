@@ -6,7 +6,6 @@ const {
     ACTION_TYPES,
     DELAYS,
     ACTIVE_STATUSES,
-    ensureEmergencyAlertSchema,
     toAlert
 } = require('../models/emergencyAlertSchema');
 const { requireRole } = require('../authToken');
@@ -93,15 +92,7 @@ async function alertRowById(connection, id) {
     return rows[0] || null;
 }
 
-// Every route makes sure the table exists / is upgraded first
-router.use(['/api/emergency-alerts', '/api/driver-assigned-trip'], async (req, res, next) => {
-    try {
-        await ensureEmergencyAlertSchema(connectionOf(req));
-        next();
-    } catch (error) {
-        fail(res, error, 'Could not prepare the emergency alert table');
-    }
-});
+// The table is made and upgraded by migrations/003_app_schema.sql (finding F40).
 
 // ---------------------------------------------------------------------------
 // Driver side

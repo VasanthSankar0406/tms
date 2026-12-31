@@ -28,7 +28,6 @@ function letterDatabase({ failRecordWrite = 0, records = [] } = {}) {
     const { pool } = fakePool((sql, params, conn) => {
         const q = sql.replace(/\s+/g, ' ').trim();
         if (/^INSERT INTO audit_log /.test(q)) return [{ affectedRows: 1 }];
-        if (/^CREATE TABLE IF NOT EXISTS internship_letter/.test(q)) return [{}];
         if (/FROM traveller t/.test(q)) return [STUDENTS.filter((s) => params.flat().map(String).includes(s.rollno))];
         if (/^INSERT INTO internship_letter /.test(q)) {
             const row = { id: nextLetter++, file_name: params[0] };

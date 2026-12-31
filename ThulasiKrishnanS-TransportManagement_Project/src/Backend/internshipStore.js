@@ -86,29 +86,9 @@ async function activeByRollno(connection, date = todayString()) {
 // ---------------------------------------------------------------------------
 // Letter storage
 // ---------------------------------------------------------------------------
-let letterTableReady = null;
-
-function ensureLetterTable(connection) {
-    if (!letterTableReady) {
-        letterTableReady = connection.promise().query(`
-            CREATE TABLE IF NOT EXISTS internship_letter (
-                id BIGINT AUTO_INCREMENT PRIMARY KEY,
-                file_name VARCHAR(255) NOT NULL,
-                mime_type VARCHAR(120) NOT NULL,
-                file_size INT NOT NULL,
-                data MEDIUMBLOB NOT NULL,
-                created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-            )
-        `).catch((error) => {
-            letterTableReady = null;
-            throw error;
-        });
-    }
-    return letterTableReady;
-}
+// The internship_letter table is made by migrations/003_app_schema.sql (finding F40).
 
 async function saveLetter(connection, file) {
-    await ensureLetterTable(connection);
     const [result] = await connection.promise().query(
         'INSERT INTO internship_letter (file_name, mime_type, file_size, data) VALUES (?, ?, ?, ?)',
         [String(file.originalname || 'letter').slice(0, 255), file.mimetype, file.size, file.buffer]
@@ -117,7 +97,6 @@ async function saveLetter(connection, file) {
 }
 
 async function getLetter(connection, letterId) {
-    await ensureLetterTable(connection);
     const [rows] = await connection.promise().query(
         'SELECT id, file_name, mime_type, file_size, data FROM internship_letter WHERE id = ? LIMIT 1',
         [letterId]
@@ -130,7 +109,6 @@ async function deleteLetterIfUnused(connection, letterId) {
     if (!letterId) return;
     const entries = await listInternships(connection);
     if (entries.some((entry) => Number(entry.letter_id) === Number(letterId))) return;
-    await ensureLetterTable(connection);
     await connection.promise().query('DELETE FROM internship_letter WHERE id = ?', [letterId]);
 }
 
@@ -151,7 +129,6 @@ module.exports = {
     listInternships,
     internshipById,
     activeByRollno,
-    ensureLetterTable,
     saveLetter,
     getLetter,
     deleteLetterIfUnused

@@ -51,7 +51,8 @@ const smallJson = express.json({ limit: '100kb' });
 app.use((req, res, next) => (LARGE_BODY_ROUTES.some((re) => re.test(req.path)) ? largeJson : smallJson)(req, res, next));
 
 // Activity log of changes and sign-in attempts (auditLog.js, finding F14).
-const { auditChanges, requireAuditTable } = require('./auditLog');
+const { auditChanges } = require('./auditLog');
+const { requireSchema } = require('./schemaCheck');
 app.use(auditChanges);
 
 // Every API route needs a live sign-in session, except login, health, GPS-device and
@@ -69,82 +70,8 @@ app.use(scopeDriverRequests);
 // Each route's fields checked for type, length, range, format and allowed values (inputRules.js, F13).
 app.use(require('./inputRules').checkInput);
 
-const ensureTravellerSchema = async (dbConnection) => {
-    const promiseConnection = dbConnection.promise();
-    await promiseConnection.query(`
-        CREATE TABLE IF NOT EXISTS app_records (
-            id BIGINT AUTO_INCREMENT PRIMARY KEY,
-            record_type VARCHAR(80) NOT NULL,
-            record_key VARCHAR(190) NOT NULL,
-            payload JSON NOT NULL,
-            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-            UNIQUE KEY uq_app_records_type_key (record_type, record_key),
-            KEY idx_app_records_type_id (record_type, id)
-        )
-    `);
-    const [tableRows] = await promiseConnection.query("SHOW TABLES LIKE 'traveller'");
-
-    if (!Array.isArray(tableRows) || tableRows.length === 0) {
-        await promiseConnection.query(`
-            CREATE TABLE traveller (
-                id INT AUTO_INCREMENT PRIMARY KEY,
-                name VARCHAR(255) NOT NULL,
-                rollno VARCHAR(50) NOT NULL,
-                role VARCHAR(100),
-                year VARCHAR(50),
-                stafftype VARCHAR(100),
-                branch VARCHAR(100),
-                phoneno VARCHAR(20),
-                city VARCHAR(100),
-                place VARCHAR(100),
-                stage_name VARCHAR(100),
-                point VARCHAR(100),
-                routeid VARCHAR(50),
-                UNIQUE KEY uk_traveller_rollno (rollno)
-            )
-        `);
-        return;
-    }
-
-    const requiredColumns = [
-        { name: 'name', definition: "ALTER TABLE traveller ADD COLUMN name VARCHAR(255) NOT NULL DEFAULT ''" },
-        { name: 'rollno', definition: "ALTER TABLE traveller ADD COLUMN rollno VARCHAR(50) NOT NULL DEFAULT ''" },
-        { name: 'role', definition: "ALTER TABLE traveller ADD COLUMN role VARCHAR(100) NULL" },
-        { name: 'year', definition: "ALTER TABLE traveller ADD COLUMN year VARCHAR(50) NULL" },
-        { name: 'stafftype', definition: "ALTER TABLE traveller ADD COLUMN stafftype VARCHAR(100) NULL" },
-        { name: 'branch', definition: "ALTER TABLE traveller ADD COLUMN branch VARCHAR(100) NULL" },
-        { name: 'phoneno', definition: "ALTER TABLE traveller ADD COLUMN phoneno VARCHAR(20) NULL" },
-        { name: 'city', definition: "ALTER TABLE traveller ADD COLUMN city VARCHAR(100) NULL" },
-        { name: 'place', definition: "ALTER TABLE traveller ADD COLUMN place VARCHAR(100) NULL" },
-        { name: 'stage_name', definition: "ALTER TABLE traveller ADD COLUMN stage_name VARCHAR(100) NULL" },
-        { name: 'point', definition: "ALTER TABLE traveller ADD COLUMN point VARCHAR(100) NULL" },
-        { name: 'routeid', definition: "ALTER TABLE traveller ADD COLUMN routeid VARCHAR(50) NULL" }
-    ];
-
-    const [columnRows] = await promiseConnection.query("SHOW COLUMNS FROM traveller");
-    const existingColumns = new Set((columnRows || []).map((column) => column.Field));
-
-    for (const column of requiredColumns) {
-        if (!existingColumns.has(column.name)) {
-            await promiseConnection.query(column.definition);
-            existingColumns.add(column.name);
-        }
-    }
-
-    if (existingColumns.has('place') && existingColumns.has('city')) {
-        await promiseConnection.query("UPDATE traveller SET city = place WHERE (city IS NULL OR city = '') AND place IS NOT NULL");
-    }
-
-    if (existingColumns.has('point') && existingColumns.has('stage_name')) {
-        await promiseConnection.query("UPDATE traveller SET stage_name = point WHERE (stage_name IS NULL OR stage_name = '') AND point IS NOT NULL");
-    }
-
-    const [indexRows] = await promiseConnection.query("SHOW INDEX FROM traveller WHERE Key_name = 'uk_traveller_rollno'");
-    if (existingColumns.has('rollno') && Array.isArray(indexRows) && indexRows.length === 0) {
-        await promiseConnection.query("ALTER TABLE traveller ADD UNIQUE KEY uk_traveller_rollno (rollno)");
-    }
-};
+// Tables and columns are made by the numbered scripts in migrations/, run by a person; start()
+// only checks they are there (schemaCheck.js, finding F40).
 
 // Simple authentication middleware for admin routes
 const requireAdmin = (req, res, next) => {
@@ -179,11 +106,9 @@ function start() {
         } else {
             probe.release();
             console.log('Connected to MySQL database successfully');
-            ensureTravellerSchema(pool)
-                .then(() => ensureDelayMonitoringSchema(pool))
-                .then(() => requireAuditTable(pool))
+            requireSchema(pool)
                 .then(() => {
-                    console.log('Traveller & Delay Monitoring schemas ready');
+                    console.log('Database has the tables and columns the app needs');
                     startHttpServer();
                 })
                 .catch((e) => {
@@ -202,7 +127,6 @@ const emergencyRouteRoutes = require('./routes/emergencyRoute');
 const delayMonitoringRoutes = require('./routes/delayMonitoring');
 const internshipRoutes = require('./routes/internships');
 const privacyRoutes = require('./routes/privacy');
-const { ensureDelayMonitoringSchema } = require('./models/delayMonitoringSchema');
 
 app.use('/', authRoutes);
 app.use('/', routeRoutes);

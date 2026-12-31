@@ -45,15 +45,6 @@ function auditChanges(req, res, next) {
 }
 
 /** Start-up check: the table must exist (it is created by a person, not by the application). */
-async function requireAuditTable(pool) {
-    try {
-        await pool.promise().query('SELECT id FROM audit_log LIMIT 1');
-    } catch (error) {
-        if (error.code === 'ER_NO_SUCH_TABLE') {
-            throw new Error('Table audit_log is missing. Run src/Backend/migrations/002_audit_log.sql on this database first (see migrations/README.md).');
-        }
-        throw error;
-    }
-}
+// The start-up check that the audit_log table exists is in schemaCheck.js (F40).
 
-module.exports = { auditChanges, requireAuditTable };
+module.exports = { auditChanges };

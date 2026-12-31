@@ -197,9 +197,7 @@ router.post('/api/internships', adminOnly, uploadLetter, async (req, res) => {
             return res.status(409).json({ success: false, message: `Overlapping entry: ${overlapMessage(conflicts)}.`, conflicts });
         }
 
-        // F34: the letter and its entries are saved together or not at all. The letter table is
-        // made first, outside the transaction (MySQL commits an open transaction on CREATE TABLE).
-        if (req.file) await store.ensureLetterTable(connection);
+        // F34: the letter and its entries are saved together or not at all.
         const now = new Date().toISOString();
         const groupId = rollnos.length > 1 ? `group-${Date.now()}` : null;
 
@@ -264,7 +262,6 @@ router.put('/api/internships/:id', adminOnly, uploadLetter, async (req, res) => 
             letter_mime: existing.letter_mime || null,
             letter_size: existing.letter_size || null
         };
-        if (req.file || oldLetterId) await store.ensureLetterTable(connection); // outside the transaction (F34)
         const { id, record_key, status, days, duty_label, ...stored } = existing;
         let updated;
         await withTransaction(connection, async (tx) => {
