@@ -42,8 +42,11 @@ app.use(cors({
 }));
 app.use(checkOrigin);
 
-// Excel imports are sent as JSON rows, which can exceed Express's 100 KB default.
-app.use(express.json({ limit: '10mb' }));
+// JSON bodies: 100 KB, except the imports that send spreadsheet rows (finding F13).
+const LARGE_BODY_ROUTES = [/^\/importTravellers\/?$/, /^\/api\/bus-fees\/(bulk-import|reconcile-paid-list)\/?$/];
+const largeJson = express.json({ limit: '10mb' });
+const smallJson = express.json({ limit: '100kb' });
+app.use((req, res, next) => (LARGE_BODY_ROUTES.some((re) => re.test(req.path)) ? largeJson : smallJson)(req, res, next));
 
 // Every API route needs a live sign-in session, except login, health, GPS-device and
 // privacy-notice routes (see PUBLIC_ROUTES in authToken.js).
@@ -557,6 +560,19 @@ app.get('/driver-app', (req, res) => {
 // Every socket must belong to a live sign-in session (same sessions as the REST API, finding F5):
 // browsers send the session cookie; scripts may send the session ID as auth.token. Never in a URL.
 // Rooms: 'admins' | 'drivers', plus 'driver:<staffcode>' and 'bus:<vehicleid>' for drivers.
+// Last: errors that reach Express get a short JSON answer, never an HTML page with a stack trace.
+// eslint-disable-next-line no-unused-vars
+app.use((err, req, res, next) => {
+    if (err && err.type === 'entity.too.large') {
+        return res.status(413).json({ success: false, message: 'The request is too large.', code: 'TOO_LARGE' });
+    }
+    if (err && (err.type === 'entity.parse.failed' || err.status === 400)) {
+        return res.status(400).json({ success: false, message: 'The request could not be read.', code: 'BAD_REQUEST' });
+    }
+    console.error('Unhandled request error:', err && err.message);
+    return res.status(500).json({ success: false, message: 'Something went wrong. Please try again.' });
+});
+
 io.use((socket, next) => {
     const id = socket.handshake.auth?.token || sessionIdFromCookie(socket.handshake.headers.cookie);
     const user = verifyToken(id);
