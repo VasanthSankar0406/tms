@@ -7,6 +7,15 @@
 
 const S2 = '002_audit_log.sql';
 const S3 = '003_app_schema.sql';
+const S4 = '004_attendance.sql';
+
+// Tables from the original schema files that the code uses; checked only for being there.
+const BASELINE = {
+    route: 'full_schema.sql', vehicle: 'full_schema.sql', driver: 'full_schema.sql', permit: 'full_schema.sql',
+    fc: 'full_schema.sql', insurance: 'full_schema.sql', bus_location: 'full_schema.sql', leave_requests: 'full_schema.sql',
+    driver_queries: 'full_schema.sql', device_location: 'full_schema.sql', student_attendance_count: 'full_schema.sql',
+    temp_driver_assignments: 'scripts/create_assignment_table.js'
+};
 
 // Tables the original schema files already create (route, stage, vehicle, driver, ...) are
 // checked only for the columns that migration 003 adds to them.
@@ -59,6 +68,11 @@ const REQUIRED = {
             'driver_acknowledged_at', 'created_at', 'updated_at']
     },
     internship_letter: { script: S3, columns: ['id', 'file_name', 'mime_type', 'file_size', 'data', 'created_at'] },
+    attendance: {
+        script: S4,
+        columns: ['id', 'rollno', 'attendance_date', 'status', 'marked_by', 'timestamp'],
+        indexes: ['unique_attendance']
+    },
     audit_log: { script: S2, columns: ['id', 'at', 'actor', 'role', 'action', 'record_key', 'fields', 'outcome', 'client_address'] }
 };
 
@@ -66,7 +80,7 @@ const lower = (value) => String(value || '').toLowerCase();
 
 /** What is missing, as readable lines; [] when the database has everything. Reads only. */
 async function schemaProblems(pool) {
-    const tables = Object.keys(REQUIRED);
+    const tables = [...Object.keys(REQUIRED), ...Object.keys(BASELINE)];
     const db = pool.promise();
     const [columnRows] = await db.query(
         'SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (?)',
@@ -81,6 +95,9 @@ async function schemaProblems(pool) {
     const indexes = new Set(indexRows.map((r) => `${lower(r.TABLE_NAME)}.${lower(r.INDEX_NAME)}`));
 
     const problems = [];
+    for (const [table, source] of Object.entries(BASELINE)) {
+        if (!present.has(table)) problems.push(`table ${table} is missing (it comes from ${source})`);
+    }
     for (const [table, spec] of Object.entries(REQUIRED)) {
         const run = `run migrations/${spec.script}`;
         // stage itself comes from the original schema files; only its added columns are checked.
@@ -108,4 +125,4 @@ async function requireSchema(pool) {
     }
 }
 
-module.exports = { REQUIRED, schemaProblems, requireSchema };
+module.exports = { REQUIRED, BASELINE, schemaProblems, requireSchema };
