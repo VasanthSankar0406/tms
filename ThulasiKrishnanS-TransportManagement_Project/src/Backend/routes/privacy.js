@@ -418,6 +418,16 @@ function stripMetaSafe(record) {
 // ---------------------------------------------------------------------------
 // Breach register
 // ---------------------------------------------------------------------------
+// Dates in a breach record must be real dates (or empty); an invalid one used to make
+// cleanBreach throw, and POST then never answered (finding F13).
+const BREACH_DATES = ['detected_at', 'board_notified_at', 'individuals_notified_at'];
+function breachDateProblem(body) {
+    const bad = BREACH_DATES.find((k) => body[k] !== undefined && body[k] !== null && body[k] !== ''
+        && (typeof body[k] !== 'string' || Number.isNaN(Date.parse(body[k]))));
+    return bad ? `${bad} must be a real date and time.` : null;
+}
+const refuseDate = (res, problem) => res.status(400).json({ success: false, message: problem, code: 'INVALID_INPUT' });
+
 function cleanBreach(body) {
     return {
         title: text(body.title, 200),
@@ -442,6 +452,8 @@ router.get('/api/privacy/breaches', adminOnly, async (req, res) => {
 });
 
 router.post('/api/privacy/breaches', adminOnly, async (req, res) => {
+    const dateProblem = breachDateProblem(req.body || {});
+    if (dateProblem) return refuseDate(res, dateProblem);
     const breach = cleanBreach(req.body || {});
     if (!breach.title || !breach.description) {
         return res.status(400).json({ success: false, message: 'Give a title and what happened.' });
@@ -460,6 +472,8 @@ router.put('/api/privacy/breaches/:id', adminOnly, async (req, res) => {
         const connection = connectionOf(req);
         const existing = await recordById(connection, T.breach, req.params.id);
         if (!existing) return res.status(404).json({ success: false, message: 'Breach record not found.' });
+        const dateProblem = breachDateProblem(req.body || {});
+        if (dateProblem) return refuseDate(res, dateProblem);
         const breach = cleanBreach({ ...existing, ...(req.body || {}) });
         if (!breach.title || !breach.description) return res.status(400).json({ success: false, message: 'Give a title and what happened.' });
         const by = req.user.name || req.user.sub;

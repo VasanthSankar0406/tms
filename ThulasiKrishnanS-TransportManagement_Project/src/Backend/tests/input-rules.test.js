@@ -133,3 +133,22 @@ describe('travellers (checked after the record is read)', () => {
         expect(res.body.message).toContain(field);
     });
 });
+
+describe('privacy breach dates', () => {
+    test.each([
+        ['POST /api/privacy/breaches', { title: 'Test breach', description: 'Invented', detected_at: 'not a date' }],
+        ['POST /api/privacy/breaches', { title: 'Test breach', description: 'Invented', board_notified_at: '2026-13-45' }]
+    ])('%s with an invalid date answers 400 at once (it used to hang)', async (key, body) => {
+        const res = await call(key, body).timeout(3000);
+        expect(res.status).toBe(400);
+        expect(res.body.code).toBe('INVALID_INPUT');
+    });
+
+    test('PUT /api/privacy/breaches/:id with an invalid date answers 400', async () => {
+        app.locals.connection = fakePool((sql) => (/FROM app_records WHERE id = \?/.test(sql)
+            ? [[{ id: 1, record_key: 'breach-test', payload: JSON.stringify({ title: 'T', description: 'D', status: 'Open' }) }]] : [[]])).pool;
+        const res = await call('PUT /api/privacy/breaches/:id', { individuals_notified_at: 'soon' }).timeout(3000);
+        expect(res.status).toBe(400);
+        expect(res.body.code).toBe('INVALID_INPUT');
+    });
+});
