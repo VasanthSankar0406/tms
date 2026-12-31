@@ -64,48 +64,69 @@ async function travellerFeeRoster(connection) {
     return travellers;
 }
 
-async function materializeFeeRoster(connection) {
+// Finding F19: what a student's fee record should say now, from the route fee and the saved
+// record (if any). needsSave: the saved record is missing or out of date. Pure: saves nothing.
+function feeRowFor(traveller, existing, routeFees) {
+    const key = String(traveller.rollno || '').trim();
+    const configuredFee = routeFees.get(String(traveller.routeid));
+    const totalFee = configuredFee || Number(existing?.total_fee) || 0;
+    const common = {
+        ...(existing || {}), traveller_id: traveller.traveller_id, student_name: traveller.student_name,
+        rollno: key, role: traveller.role || 'Student', branch: traveller.branch, year: traveller.year,
+        city: traveller.city, routeid: traveller.routeid, routename: traveller.routename,
+        stage_name: traveller.stage_name || traveller.point, busno: traveller.busno, phoneno: traveller.phoneno
+    };
+    if (!(totalFee > 0)) {
+        return { row: { ...common, total_fee: 0, paid_amount: 0, pending_amount: 0, status: 'Fee Not Set' }, needsSave: false };
+    }
+    const paid = Math.min(totalFee, Number(existing?.paid_amount) || 0);
+    const pending = Math.max(0, totalFee - paid);
+    const row = { ...common, total_fee: totalFee, paid_amount: paid, pending_amount: pending, status: pending === 0 ? 'Paid' : paid > 0 ? 'Partial' : 'Pending' };
+    const needsSave = !existing || Number(existing.total_fee) !== totalFee || Number(existing.traveller_id) !== Number(traveller.traveller_id);
+    return { row, needsSave };
+}
+
+async function feeRosterInputs(connection) {
     const routeFees = await routeFeeMap(connection);
     const existingFees = await listRecords(connection, 'bus_fee');
     const feeByRoll = new Map(existingFees.map((fee) => [String(fee.rollno || fee.record_key).toLowerCase(), fee]));
-    const travellers = await travellerFeeRoster(connection);
-    const roster = [];
-    for (const traveller of travellers) {
-        const key = String(traveller.rollno || '').trim();
-        if (!key) continue;
-        const existing = feeByRoll.get(key.toLowerCase());
-        const configuredFee = routeFees.get(String(traveller.routeid));
-        const totalFee = configuredFee || Number(existing?.total_fee) || 0;
-        if (totalFee > 0) {
-            const paid = Math.min(totalFee, Number(existing?.paid_amount) || 0);
-            const pending = Math.max(0, totalFee - paid);
-            const fee = {
-                ...(existing || {}), traveller_id: traveller.traveller_id,
-                student_name: traveller.student_name, rollno: key, role: traveller.role || 'Student',
-                branch: traveller.branch, year: traveller.year, city: traveller.city,
-                routeid: traveller.routeid, routename: traveller.routename,
-                stage_name: traveller.stage_name || traveller.point, busno: traveller.busno,
-                phoneno: traveller.phoneno, total_fee: totalFee, paid_amount: paid,
-                pending_amount: pending, status: pending === 0 ? 'Paid' : paid > 0 ? 'Partial' : 'Pending'
-            };
-            if (!existing || Number(existing.total_fee) !== totalFee || Number(existing.traveller_id) !== Number(traveller.traveller_id)) {
-                const saved = await saveRecord(connection, 'bus_fee', key, fee);
-                roster.push(saved);
-            } else {
-                roster.push({ ...fee, id: existing.id, record_key: existing.record_key });
-            }
-        } else {
-            roster.push({
-                ...(existing || {}), traveller_id: traveller.traveller_id, student_name: traveller.student_name,
-                rollno: key, role: traveller.role || 'Student', branch: traveller.branch, year: traveller.year,
-                city: traveller.city, routeid: traveller.routeid, routename: traveller.routename,
-                stage_name: traveller.stage_name || traveller.point, busno: traveller.busno,
-                phoneno: traveller.phoneno, total_fee: 0, paid_amount: 0, pending_amount: 0,
-                status: 'Fee Not Set'
-            });
+    const travellers = (await travellerFeeRoster(connection)).filter((t) => String(t.rollno || '').trim());
+    return { routeFees, feeByRoll, travellers };
+}
+
+/** The fee roster as it should be now. Read only (F19): records not saved yet have no id. */
+async function feeRoster(connection) {
+    const { routeFees, feeByRoll, travellers } = await feeRosterInputs(connection);
+    return travellers.map((traveller) => {
+        const existing = feeByRoll.get(String(traveller.rollno).trim().toLowerCase());
+        const { row } = feeRowFor(traveller, existing, routeFees);
+        return existing ? { ...row, id: existing.id, record_key: existing.record_key } : row;
+    });
+}
+
+/**
+ * Save the fee records that are missing or out of date. Each one is locked and worked out
+ * again from the locked copy, so a payment recorded at the same moment is not overwritten.
+ */
+async function syncFeeRoster(connection) {
+    const { routeFees, feeByRoll, travellers } = await feeRosterInputs(connection);
+    const stale = travellers.filter((t) => feeRowFor(t, feeByRoll.get(String(t.rollno).trim().toLowerCase()), routeFees).needsSave);
+    if (!stale.length) return 0;
+    let saved = 0;
+    await withTransaction(connection, async (tx) => {
+        for (const traveller of stale) {
+            const key = String(traveller.rollno).trim();
+            const [rows] = await tx.promise().query(
+                'SELECT id, record_key, payload FROM app_records WHERE record_type = ? AND record_key = ? LIMIT 1 FOR UPDATE', ['bus_fee', key]
+            );
+            const current = rows.length ? { ...parsePayload(rows[0]), id: Number(rows[0].id), record_key: rows[0].record_key } : null;
+            const { row, needsSave } = feeRowFor(traveller, current, routeFees);
+            if (!needsSave) continue;
+            await saveRecord(tx, 'bus_fee', key, row);
+            saved += 1;
         }
-    }
-    return roster;
+    });
+    return saved;
 }
 
 async function saveRouteFee(connection, routeid, feeAmount) {
@@ -213,7 +234,8 @@ router.put('/api/bus-route-fees/:routeid', async (req, res) => {
     try {
         const connection = connectionOf(req);
         await saveRouteFee(connection, req.params.routeid, req.body?.fee_amount);
-        const roster = await materializeFeeRoster(connection);
+        await syncFeeRoster(connection);
+        const roster = await feeRoster(connection);
         res.json({ success: true, message: 'Route bus fee saved.', count: roster.filter((fee) => String(fee.routeid) === String(req.params.routeid)).length });
     } catch (error) {
         // F36: only the messages written above for the person; a database error gets fail()'s fixed text.
@@ -222,10 +244,18 @@ router.put('/api/bus-route-fees/:routeid', async (req, res) => {
     }
 });
 
+// Bring the saved fee records up to date (the fee page calls this before reading the list).
+router.post('/api/bus-fees/refresh-roster', async (req, res) => {
+    try {
+        const saved = await syncFeeRoster(connectionOf(req));
+        res.json({ success: true, saved });
+    } catch (error) { fail(res, error); }
+});
+
 router.get('/api/bus-fees', async (req, res) => {
     try {
         const connection = connectionOf(req);
-        const fees = await materializeFeeRoster(connection);
+        const fees = await feeRoster(connection); // read only (F19)
         const { routeid, status, year, branch, search } = req.query;
         const term = normalize(search);
         const filtered = fees.filter(f =>
@@ -450,7 +480,7 @@ async function applyPaidList(req, res, source) {
         }
 
         // 2. Make sure every listed student has a fee record (same as opening the fee page).
-        await materializeFeeRoster(connection);
+        await syncFeeRoster(connection);
 
         // 3. Apply all rows in one transaction.
         const outcome = await withTransaction(connection, async (tx) => {
@@ -650,51 +680,83 @@ router.get('/api/bus-washing/today', async (req, res) => {
     } catch (error) { fail(res, error); }
 });
 
+// Finding F19: what a bus's washing record should say now. change: 'create' (no record yet),
+// 'update' (a completed wash rolls on to the next one, or the cycle is not set up), or null.
+// Pure: saves nothing.
+function washingItemFor(vehicle, existing, index) {
+    if (!existing) {
+        const scheduledDate = addDaysToDate(todayString(), index);
+        return { change: 'create', key: `wash-cycle-${vehicle.vehicleid}`, item: {
+            vehicleid: String(vehicle.vehicleid), registrationno: vehicle.registrationno,
+            routeid: vehicle.routeid, routename: vehicle.routename || `Route ${vehicle.routeid || ''}`,
+            wash_type: 'Basic Bus Wash', scheduled_date: scheduledDate,
+            status: 'Scheduled', next_scheduled_date: scheduledDate,
+            completed_at: null, last_completed_at: null,
+            cycle_initialized: true,
+            remarks: 'Recurring wash every 30 days'
+        } };
+    }
+    const current = { ...existing, registrationno: vehicle.registrationno, routeid: vehicle.routeid, routename: vehicle.routename || `Route ${vehicle.routeid || ''}` };
+    if (current.status === 'Completed') {
+        const completedDate = String(current.completed_at || current.scheduled_date || todayString()).slice(0, 10);
+        current.last_completed_at = current.completed_at || current.last_completed_at || null;
+        current.scheduled_date = addDaysToDate(completedDate, 30);
+        current.next_scheduled_date = current.scheduled_date;
+        current.status = 'Scheduled';
+        current.cycle_initialized = true;
+        return { change: 'update', item: current };
+    }
+    if (!current.cycle_initialized) {
+        current.scheduled_date = addDaysToDate(todayString(), index);
+        current.next_scheduled_date = current.scheduled_date;
+        current.status = 'Scheduled';
+        current.cycle_initialized = true;
+        return { change: 'update', item: current };
+    }
+    return { change: null, item: current };
+}
+
+async function washingInputs(connection) {
+    const [vehicles] = await connection.promise().query(
+        `SELECT v.vehicleid, v.registrationno, v.routeid, r.routename
+         FROM vehicle v LEFT JOIN route r ON r.routeid = v.routeid
+         ORDER BY v.vehicleid`
+    );
+    const records = await listRecords(connection, 'bus_washing');
+    return vehicles.map((vehicle, index) => ({ vehicle, index, existing: records.find((item) => String(item.vehicleid) === String(vehicle.vehicleid)) }));
+}
+
+// Save the washing records that are missing or due to roll on; each changed record is locked
+// and worked out again from the locked copy (the washing page calls this before reading).
+router.post('/api/bus-washing/refresh', async (req, res) => {
+    try {
+        const connection = connectionOf(req);
+        const due = (await washingInputs(connection)).filter((x) => washingItemFor(x.vehicle, x.existing, x.index).change);
+        let saved = 0;
+        if (due.length) {
+            await withTransaction(connection, async (tx) => {
+                for (const { vehicle, index, existing } of due) {
+                    const [rows] = existing
+                        ? await tx.promise().query('SELECT id, record_key, payload FROM app_records WHERE id = ? AND record_type = ? LIMIT 1 FOR UPDATE', [existing.id, 'bus_washing'])
+                        : await tx.promise().query('SELECT id, record_key, payload FROM app_records WHERE record_type = ? AND record_key = ? LIMIT 1 FOR UPDATE', ['bus_washing', `wash-cycle-${vehicle.vehicleid}`]);
+                    const current = rows.length ? { ...parsePayload(rows[0]), id: Number(rows[0].id), record_key: rows[0].record_key } : null;
+                    const { change, key, item } = washingItemFor(vehicle, current, index);
+                    if (change === 'create') await saveRecord(tx, 'bus_washing', key, item);
+                    else if (change === 'update') await updateRecord(tx, 'bus_washing', current.id, item);
+                    if (change) saved += 1;
+                }
+            });
+        }
+        res.json({ success: true, saved });
+    } catch (error) { fail(res, error); }
+});
+
 router.get('/api/bus-washing', async (req, res) => {
     try {
         const connection = connectionOf(req);
-        const [vehicles] = await connection.promise().query(
-            `SELECT v.vehicleid, v.registrationno, v.routeid, r.routename
-             FROM vehicle v LEFT JOIN route r ON r.routeid = v.routeid
-             ORDER BY v.vehicleid`
-        );
-        const records = await listRecords(connection, 'bus_washing');
-        const list = [];
-        for (const [index, vehicle] of vehicles.entries()) {
-            const existing = records.find((item) => String(item.vehicleid) === String(vehicle.vehicleid));
-            if (!existing) {
-                const scheduledDate = addDaysToDate(todayString(), index);
-                const key = `wash-cycle-${vehicle.vehicleid}`;
-                list.push(await saveRecord(connection, 'bus_washing', key, {
-                    vehicleid: String(vehicle.vehicleid), registrationno: vehicle.registrationno,
-                    routeid: vehicle.routeid, routename: vehicle.routename || `Route ${vehicle.routeid || ''}`,
-                    wash_type: 'Basic Bus Wash', scheduled_date: scheduledDate,
-                    status: 'Scheduled', next_scheduled_date: scheduledDate,
-                    completed_at: null, last_completed_at: null,
-                    cycle_initialized: true,
-                    remarks: 'Recurring wash every 30 days'
-                }));
-                continue;
-            }
-
-            const current = { ...existing, registrationno: vehicle.registrationno, routeid: vehicle.routeid, routename: vehicle.routename || `Route ${vehicle.routeid || ''}` };
-            if (current.status === 'Completed') {
-                const completedDate = String(current.completed_at || current.scheduled_date || todayString()).slice(0, 10);
-                current.last_completed_at = current.completed_at || current.last_completed_at || null;
-                current.scheduled_date = addDaysToDate(completedDate, 30);
-                current.next_scheduled_date = current.scheduled_date;
-                current.status = 'Scheduled';
-                current.cycle_initialized = true;
-                await updateRecord(connection, 'bus_washing', current.id, current);
-            } else if (!current.cycle_initialized) {
-                current.scheduled_date = addDaysToDate(todayString(), index);
-                current.next_scheduled_date = current.scheduled_date;
-                current.status = 'Scheduled';
-                current.cycle_initialized = true;
-                await updateRecord(connection, 'bus_washing', current.id, current);
-            }
-            list.push(current);
-        }
+        // Read only (F19): the list shows what each record should say now; POST
+        // /api/bus-washing/refresh saves it.
+        const list = (await washingInputs(connection)).map(({ vehicle, index, existing }) => washingItemFor(vehicle, existing, index).item);
         const date = todayString();
         const { status, vehicleid, today } = req.query;
         const filtered = list.filter(w =>

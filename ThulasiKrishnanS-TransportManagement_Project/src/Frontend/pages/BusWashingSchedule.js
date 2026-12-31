@@ -146,6 +146,8 @@ const BusWashingSchedule = () => {
   const fetchData = useCallback(async () => {
     setIsRefreshing(true);
     try {
+      // Save new buses' records and roll on completed washes first; the list itself only reads.
+      await axios.post(`${API_URL}/api/bus-washing/refresh`);
       const [washRes, vehRes, routeRes] = await Promise.all([
         axios.get(`${API_URL}/api/bus-washing`),
         axios.get(`${API_URL}/getVehicle`),

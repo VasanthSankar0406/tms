@@ -73,6 +73,8 @@ const RULES = {
     'POST /api/trip/end': { trip_id: LONG_ID },
     'POST /api/trip/gps-update': { trip_id: LONG_ID, vehicle_id: ID, latitude: LATITUDE, longitude: LONGITUDE, speed: SPEED, accuracy: number({ min: 0, max: 100000 }), heading: number({ min: 0, max: 360 }) },
     'POST /api/maintenance': { vehicleid: ID, service_type: text(200), service_date: DATE, next_due_date: DATE, cost: MONEY, vendor: text(200), status: oneOf(['Scheduled', 'Upcoming', 'Completed', 'Overdue']), remarks: text(1000) },
+    'POST /api/bus-fees/refresh-roster': {}, // no input (F19)
+    'POST /api/bus-washing/refresh': {}, // no input (F19)
     'POST /api/bus-washing': { vehicleid: ID, scheduled_date: DATE, scheduled_time: text(20), service_bay: text(100), cleaner_incharge: text(100), remarks: text(1000) },
     'POST /api/breakdown-replacement': { broken_vehicleid: ID, reason: text(500) },
     'POST /api/dispatch-notifications': { routeid: ID, message: text(1000) },

@@ -165,6 +165,8 @@ const BusFeesManagement = ({ initialTab = "all" }) => {
     else setLoading(true);
 
     try {
+      // Save any missing or out-of-date fee records first; the list itself only reads.
+      await axios.post(`${API_URL}/api/bus-fees/refresh-roster`);
       const res = await axios.get(`${API_URL}/api/bus-fees`);
       if (res.data && res.data.success) {
         setFees(res.data.fees || []);
