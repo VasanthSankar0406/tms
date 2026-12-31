@@ -34,6 +34,11 @@ function requiredSettingsProblems() {
     if (!filled('ADMIN_PASSWORD_HASH') && !filled('ADMIN_PASSWORD')) {
         problems.push('ADMIN_PASSWORD_HASH (or ADMIN_PASSWORD) is not set');
     }
+    // The proxy in front of this server, whose forwarded client address is believed (finding F35):
+    // its address(es) or "loopback". Believing every forwarded address would let anyone pick theirs.
+    if (['true', '*'].includes(String(process.env.TRUST_PROXY || '').trim().toLowerCase())) {
+        problems.push('TRUST_PROXY must name the proxy (its address or "loopback"), not trust every address');
+    }
     if (process.env.DB_PORT !== undefined && process.env.DB_PORT !== '' && !/^\d{1,5}$/.test(process.env.DB_PORT)) {
         problems.push('DB_PORT is not a port number');
     }

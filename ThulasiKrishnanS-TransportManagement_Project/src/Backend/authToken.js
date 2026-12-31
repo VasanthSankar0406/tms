@@ -156,35 +156,69 @@ function checkPassword(password, { hash, plain }) {
 }
 
 // ---------------------------------------------------------------------------
-// Brute-force protection: 5 failed logins per username+IP lock it for 15 minutes
+// Brute-force protection (finding F35). Failures are counted for 15 minutes:
+//   5 per address + account, 20 per account from any address, 50 per address over any accounts.
+// When a limit is reached, sign-in is refused there (even with the right password) until the
+// window ends. Kept in memory, at most MAX_FAILURE_ENTRIES entries (oldest dropped first); a
+// restart clears them. The address is the client's only when TRUST_PROXY names the proxy.
 // ---------------------------------------------------------------------------
-const MAX_FAILURES = 5;
-const LOCK_MS = 15 * 60 * 1000;
-const failures = new Map();
+const FAILURE_WINDOW_MS = 15 * 60 * 1000;
+const FAILURE_LIMITS = { pair: 5, account: 20, address: 50 };
+const MAX_FAILURE_ENTRIES = 20000;
+const failures = new Map(); // key -> { count, first }
 
-const failureKey = (req, username) => `${req.ip}|${String(username || '').trim().toLowerCase()}`;
+const accountOf = (username) => String(username || '').trim().toLowerCase();
+const failureKeys = (req, username) => [
+    ['pair', `p|${req.ip}|${accountOf(username)}`],
+    ['account', `a|${accountOf(username)}`],
+    ['address', `i|${req.ip}`]
+];
 
-function loginLockedFor(req, username) {
-    const entry = failures.get(failureKey(req, username));
-    if (!entry || entry.count < MAX_FAILURES) return 0;
-    const remaining = entry.first + LOCK_MS - Date.now();
-    if (remaining <= 0) {
-        failures.delete(failureKey(req, username));
-        return 0;
+function liveEntry(key, now) {
+    const entry = failures.get(key);
+    if (!entry) return null;
+    if (now - entry.first >= FAILURE_WINDOW_MS) {
+        failures.delete(key);
+        return null;
     }
-    return remaining;
+    return entry;
+}
+
+/** Milliseconds until sign-in may be tried again here for this account (0 = now). */
+function loginLockedFor(req, username) {
+    const now = Date.now();
+    let wait = 0;
+    for (const [kind, key] of failureKeys(req, username)) {
+        const entry = liveEntry(key, now);
+        if (entry && entry.count >= FAILURE_LIMITS[kind]) wait = Math.max(wait, entry.first + FAILURE_WINDOW_MS - now);
+    }
+    return wait;
+}
+
+function makeRoom(now) {
+    if (failures.size < MAX_FAILURE_ENTRIES) return;
+    for (const key of [...failures.keys()]) liveEntry(key, now); // drop expired ones
+    while (failures.size >= MAX_FAILURE_ENTRIES) failures.delete(failures.keys().next().value); // then the oldest
 }
 
 function recordLoginFailure(req, username) {
-    const key = failureKey(req, username);
-    const entry = failures.get(key);
-    if (!entry || entry.first + LOCK_MS < Date.now()) failures.set(key, { count: 1, first: Date.now() });
-    else entry.count += 1;
+    const now = Date.now();
+    for (const [, key] of failureKeys(req, username)) {
+        const entry = liveEntry(key, now);
+        if (entry) entry.count += 1;
+        else {
+            makeRoom(now);
+            failures.set(key, { count: 1, first: now });
+        }
+    }
 }
 
+/** After a successful sign-in: forget this address's failures for the account (not the account-wide count). */
 function clearLoginFailures(req, username) {
-    failures.delete(failureKey(req, username));
+    failures.delete(failureKeys(req, username)[0][1]);
 }
+
+const loginFailureEntries = () => failures.size;
 
 // ---------------------------------------------------------------------------
 // Express middleware
@@ -256,6 +290,7 @@ module.exports = {
     loginLockedFor,
     recordLoginFailure,
     clearLoginFailures,
+    loginFailureEntries,
     requireAuth,
     requireRole,
     isPublicRoute

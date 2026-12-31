@@ -16,6 +16,9 @@ const insuranceRoutes = require('./routes/insurance');
 
 
 const app = express();
+// Client addresses come from the proxy's X-Forwarded-For only when TRUST_PROXY names that
+// proxy (finding F35); otherwise forwarded addresses are ignored.
+app.set('trust proxy', process.env.TRUST_PROXY ? process.env.TRUST_PROXY.trim() : false);
 
 const server = http.createServer(app);
 const io = socketIo(server, {
