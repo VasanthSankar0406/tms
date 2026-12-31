@@ -1,6 +1,5 @@
 'use strict';
 
-require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
 const crypto = require('crypto');
 const mysql = require('mysql2/promise');
 
@@ -43,12 +42,16 @@ const randomCode = (prefix, size = 6) => `${prefix}-${crypto.randomBytes(4).toSt
 const timeString = (minutes) => `${String(Math.floor(minutes / 60) % 24).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}:00`;
 const dateString = (year, month, day) => `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 
+// Database settings from src/Backend/.env, with no fallback values (finding F7): a missing
+// setting stops the script instead of trying "root" with an empty password.
+function connectionSettings(env) {
+  const missing = ['DB_HOST', 'DB_USER', 'DB_PASSWORD', 'DB_NAME'].filter((name) => env[name] === undefined || (name !== 'DB_PASSWORD' && !String(env[name]).trim()));
+  if (missing.length) throw new Error(`Missing settings in src/Backend/.env: ${missing.join(', ')}`);
+  return { host: env.DB_HOST, user: env.DB_USER, password: env.DB_PASSWORD, database: env.DB_NAME, port: Number(env.DB_PORT || 3306) };
+}
+
 async function main() {
-  const db = await mysql.createConnection({
-    host: process.env.DB_HOST || 'localhost', user: process.env.DB_USER || 'root',
-    password: process.env.DB_PASSWORD || '', database: process.env.DB_NAME || 'tms_db',
-    port: Number(process.env.DB_PORT || 3306)
-  });
+  const db = await mysql.createConnection(connectionSettings(process.env));
   try {
     const [[database]] = await db.query('SELECT DATABASE() AS name');
     if (database.name !== 'tms_db') throw new Error(`Expected tms_db, got ${database.name}`);
@@ -131,7 +134,12 @@ async function main() {
   }
 }
 
-main().catch(error => {
-  console.error('Seed failed:', error.code || error.message);
-  process.exitCode = 1;
-});
+module.exports = { connectionSettings };
+
+if (require.main === module) {
+  require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
+  main().catch(error => {
+    console.error('Seed failed:', error.code || error.message);
+    process.exitCode = 1;
+  });
+}
