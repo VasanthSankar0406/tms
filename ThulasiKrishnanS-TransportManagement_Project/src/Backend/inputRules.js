@@ -64,7 +64,7 @@ const RULES = {
     'POST /submitLeaveRequest': { staffcode: ID, reason: text(2000), leaveDate: DATE },
     'POST /submitDriverQuery': { staffcode: ID, queryText: text(2000) },
     'PUT /updateDriverQueryStatus/:id': { status: oneOf(['pending', 'resolved']) },
-    'POST /markAttendance': { markedBy: ID, attendanceData: listOf({ rollno: ID, status: oneOf(['present', 'absent']) }, { max: 1000 }) },
+    'POST /markAttendance': { markedBy: ID, attendanceData: listOf({ rollno: ID, status: oneOf(['present', 'absent', 'on_duty']) }, { max: 1000 }) /* on_duty is stored as absent (routes/attendance.js) */ },
     'POST /submitStudentCount': studentCount,
     'PUT /updateStudentCount/:id': studentCount,
     'POST /api/registerDevice': { imei: pattern(/^[A-Za-z0-9-]{1,50}$/, 50, 'a device number (letters, digits or -)'), device_model: text(100) },

@@ -104,7 +104,7 @@ const VALID = [
     ['PUT /updateVehicle/:vehicleid', { vehicletype: 'Non-A/C', seatcapacity: 40, registrationno: 'TN 00 AB 0001', routeid: 'R12', registrationdate: '2024-01-31T00:00:00.000Z', purchasedate: '', vendorid: 'V-1', rcno: 'RC/2', registrationplace: 'Test City' }],
     ['POST /addPermit', { vehicleId: '12', permitNo: 'P-1', permitType: 'All India', issueDate: '2026-01-01', expiryDate: '2027-01-01', status: 'Expiring Soon' }],
     ['POST /addStage', { stageId: 'S1', stageName: 'Test Stop', city: 'Test City', routeId: 'R12', arrivalTime: '07:45', departureTime: '07:47:30', fee: '15000' }],
-    ['POST /markAttendance', { markedBy: 'TEST-D01', attendanceData: [{ rollno: 'TEST-S01', status: 'present' }, { rollno: 'TEST-S02', status: 'absent' }] }],
+    ['POST /markAttendance', { markedBy: 'TEST-D01', attendanceData: [{ rollno: 'TEST-S01', status: 'present' }, { rollno: 'TEST-S02', status: 'absent' }, { rollno: 'TEST-S03', status: 'on_duty' }] }],
     ['POST /api/trip/gps-update', { trip_id: 17, vehicle_id: '12', latitude: 9.15, longitude: 77.85, speed: 0, accuracy: 10, heading: 359.5 }],
     ['PUT /api/complaints/:id', { status: 'In Progress', admin_response: 'Looking into it' }],
     ['POST /api/bus-seating/allocate', { vehicleid: '12', seat_no: 'A1', traveller_id: 7 }],
