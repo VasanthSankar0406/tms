@@ -60,6 +60,8 @@ app.use(enforceRolePolicy);
 // A driver may only use their own staff code, bus, route and trips (driverScope.js).
 const { scopeDriverRequests } = require('./driverScope');
 app.use(scopeDriverRequests);
+// Each route's fields checked for type, length, range, format and allowed values (inputRules.js, F13).
+app.use(require('./inputRules').checkInput);
 
 const ensureTravellerSchema = async (dbConnection) => {
     const promiseConnection = dbConnection.promise();

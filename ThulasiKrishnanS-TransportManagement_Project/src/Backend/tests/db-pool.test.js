@@ -89,11 +89,12 @@ describe('routes that use a transaction run it on a pooled connection', () => {
     });
 
     test('POST /markAttendance with two failing rows answers once (F24) and rolls back', async () => {
-        const { pool, events } = fakePool(() => { throw new Error('test: invalid status'); });
+        // Every database write fails (valid statuses: invalid ones are now refused before the database, F13).
+        const { pool, events } = fakePool(() => { throw new Error('test: database write failed'); });
         app.locals.connection = pool;
         const err = jest.spyOn(console, 'error').mockImplementation(() => {});
         const res = await request(app).post('/markAttendance').set('Authorization', `Bearer ${adminToken}`)
-            .send({ markedBy: 'TEST-D01', attendanceData: [{ rollno: 'TEST-S01', status: 'x' }, { rollno: 'TEST-S02', status: 'y' }] });
+            .send({ markedBy: 'TEST-D01', attendanceData: [{ rollno: 'TEST-S01', status: 'present' }, { rollno: 'TEST-S02', status: 'absent' }] });
         await new Promise((r) => setTimeout(r, 20)); // let any second response attempt happen
         err.mockRestore();
         expect(res.status).toBe(500);

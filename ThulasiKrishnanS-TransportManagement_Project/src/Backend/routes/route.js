@@ -7,6 +7,8 @@ const router = express.Router();
 
 // Photo uploads: one JPEG or PNG of at most 5 MB, checked by content (uploads.js, finding F11).
 const { photoUpload, detectType } = require('../uploads');
+// Field checks (finding F13): multipart forms after their upload; travellers after normalising.
+const { checkInputAfterUpload, travellerProblem } = require('../inputRules');
 
 const normalizeStageName = (value) => String(value || '').normalize('NFKD').toLowerCase().replace(/[^a-z0-9]/g, '');
 const levenshteinDistance = (left, right) => {
@@ -370,7 +372,7 @@ router.post('/addFC', (req, res) => {
     });
 });
 
-router.post('/addDriver', photoUpload('photo'), (req, res) => {
+router.post('/addDriver', photoUpload('photo'), checkInputAfterUpload, (req, res) => {
     const { vehicleid, staffcode, staffname, doorno, streetname, city, pincode, state, mobileno, email, driver_type } = req.body;
     const photo = req.file ? req.file.buffer : null;
     const type = String(driver_type || 'permanent').toLowerCase();
@@ -438,6 +440,8 @@ router.post('/addTraveller', (req, res) => {
 
     (async () => {
         const traveller = normalizeTravellerPayload(req.body);
+        const invalid = travellerProblem(traveller);
+        if (invalid) return res.status(400).json({ success: false, message: invalid, code: 'INVALID_INPUT' });
         const routeLookup = await fetchRouteLookup(connection);
         const resolvedRouteId = resolveTravellerRouteId(routeLookup, traveller.routeid);
         const { name, rollno, role, year, stafftype, branch, phoneno, city, place, stage_name, point } = traveller;
@@ -722,7 +726,7 @@ router.get('/api/driver/:id', (req, res) => {
 });
 
 // Update driver profile endpoint
-router.put('/api/driver/:vehicleid', photoUpload('photo'), (req, res) => {
+router.put('/api/driver/:vehicleid', photoUpload('photo'), checkInputAfterUpload, (req, res) => {
     const { vehicleid } = req.params;
     const { staffname, doorno, streetname, city, pincode, state, mobileno, email } = req.body;
     const photo = req.file ? req.file.buffer : null;
@@ -997,7 +1001,7 @@ router.delete('/deleteStage/:stageid', (req, res) => {
     });
 });
 
-router.put('/updateDriver/:staffcode', photoUpload('photo'), (req, res) => {
+router.put('/updateDriver/:staffcode', photoUpload('photo'), checkInputAfterUpload, (req, res) => {
     // No logging of the request: it holds the driver's address, phone and email (finding F15).
     const { staffcode } = req.params;
     const { staffname, vehicleid, routeid, doorno, streetname, city, state, pincode, mobileno, email, driver_type } = req.body;
@@ -1130,6 +1134,8 @@ router.put('/updateTraveller/:rollno', (req, res) => {
 
     (async () => {
         const traveller = normalizeTravellerPayload(req.body);
+        const invalid = travellerProblem(traveller);
+        if (invalid) return res.status(400).json({ success: false, message: invalid, code: 'INVALID_INPUT' });
         const routeLookup = await fetchRouteLookup(connection);
         const resolvedRouteId = resolveTravellerRouteId(routeLookup, traveller.routeid);
         const { name, role, year, stafftype, branch, phoneno, city, place, stage_name, point } = traveller;
@@ -1666,6 +1672,12 @@ router.post('/importTravellers', (req, res) => {
         const normalizedTravellers = [...new Map(travellers.map((item) => normalizeTravellerPayload({ ...item, role: selectedRole || item.role }))
             .filter((traveller) => traveller.rollno && traveller.name)
             .map((traveller) => [traveller.rollno.toLowerCase(), traveller])).values()];
+        for (const [index, traveller] of normalizedTravellers.entries()) {
+            const invalid = travellerProblem(traveller);
+            if (invalid) {
+                return res.status(400).json({ success: false, message: `Row for ${String(traveller.rollno).slice(0, 50)} (${index + 1}): ${invalid} Nothing was imported.`, code: 'INVALID_INPUT' });
+            }
+        }
 
         if (normalizedTravellers.length === 0) {
             return res.status(400).json({

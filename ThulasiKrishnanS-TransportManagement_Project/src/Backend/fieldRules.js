@@ -39,6 +39,46 @@ const number = ({ min = -Infinity, max = Infinity, whole = false } = {}) => (val
     return { value: n };
 };
 
+// A date, or a full ISO date-time whose date part is real (screens sometimes send back the
+// value they received, e.g. "2026-01-31T00:00:00.000Z").
+const dateLike = () => (value, name) => {
+    if (typeof value === 'string' && (isRealDate(value) || (/^\d{4}-\d{2}-\d{2}T[\d:.]+(Z|[+-]\d{2}:?\d{2})?$/.test(value)
+        && isRealDate(value.slice(0, 10)) && !Number.isNaN(Date.parse(value))))) return { value };
+    return { problem: `${name} must be a real date written as YYYY-MM-DD.` };
+};
+
+// A time of day: HH:MM or HH:MM:SS (24-hour).
+const timeOfDay = () => (value, name) => (
+    typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(value)
+        ? { value } : { problem: `${name} must be a time written as HH:MM.` }
+);
+
+// Text that must match a pattern; `what` says in words what is expected.
+const pattern = (re, max, what) => (value, name) => {
+    if (typeof value !== 'string' && typeof value !== 'number') return { problem: `${name} must be ${what}.` };
+    const v = String(value).trim();
+    if (v.length > max || !re.test(v)) return { problem: `${name} must be ${what}.` };
+    return { value: v };
+};
+
+// A list of at most `max` items, each an object checked with `shape` (all its fields required).
+const listOf = (shape, { max }) => (value, name) => {
+    if (!Array.isArray(value)) return { problem: `${name} must be a list.` };
+    if (value.length > max) return { problem: `${name} has too many items (at most ${max}).` };
+    const out = [];
+    for (const [i, item] of value.entries()) {
+        if (!item || typeof item !== 'object') return { problem: `${name} item ${i + 1} is not valid.` };
+        const clean = {};
+        for (const [field, rule] of Object.entries(shape)) {
+            const r = rule(item[field], `${name} item ${i + 1} ${field}`);
+            if (r.problem) return { problem: r.problem };
+            clean[field] = r.value;
+        }
+        out.push({ ...item, ...clean });
+    }
+    return { value: out };
+};
+
 const oneOf = (values) => (value, name) => (
     values.includes(value) ? { value } : { problem: `${name} must be one of: ${values.join(', ')}.` }
 );
@@ -56,4 +96,4 @@ function acceptFields(body, rules) {
     return { changes };
 }
 
-module.exports = { acceptFields, text, date, number, oneOf, isRealDate };
+module.exports = { acceptFields, text, date, dateLike, timeOfDay, pattern, listOf, number, oneOf, isRealDate };
