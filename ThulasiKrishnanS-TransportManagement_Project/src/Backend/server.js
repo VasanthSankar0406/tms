@@ -73,11 +73,6 @@ app.use(require('./inputRules').checkInput);
 // Tables and columns are made by the numbered scripts in migrations/, run by a person; start()
 // only checks they are there (schemaCheck.js, finding F40).
 
-// Simple authentication middleware for admin routes
-const requireAdmin = (req, res, next) => {
-    next();
-};
-
 // Database pool and HTTP listening happen in start(), so tests can load the app
 // without a database (they set app.locals.connection themselves).
 // app.locals.connection holds a connection POOL (dbPool.js, finding F23): plain queries
