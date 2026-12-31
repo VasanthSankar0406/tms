@@ -233,7 +233,8 @@ const processTripGPS = async (connection, io, tripData, latitude, longitude, spe
 
     // Broadcast Arrival Event
     if (io) {
-      io.emit('busStopArrival', {
+      // Only admins and this bus's drivers (finding F30).
+      io.to('admins').to(`bus:${tripData.vehicle_id}`).emit('busStopArrival', {
         trip_id: tripId,
         vehicle_id: tripData.vehicle_id,
         route_id: tripData.route_id,
@@ -286,7 +287,8 @@ const processTripGPS = async (connection, io, tripData, latitude, longitude, spe
 
   // 8. Broadcast Live Location & Trip Progress via Socket.IO
   if (io) {
-    io.emit('busTripLocationUpdate', {
+    // Only admins and this bus's drivers (finding F30).
+    io.to('admins').to(`bus:${tripData.vehicle_id}`).emit('busTripLocationUpdate', {
       trip_id: tripId,
       vehicle_id: tripData.vehicle_id,
       route_id: tripData.route_id,
@@ -391,7 +393,9 @@ const notifyDelay = async (connection, io, data) => {
       `, [tripId, routeId, vehicleId, stopId, stopName, student.rollno, studentTitle, studentMessage, delayMinutes]);
 
       if (io) {
-        io.emit(`studentNotification_${student.rollno}`, {
+        // Only to this student's own room (joined by the server from a student session, if students
+        // ever sign in); never to every connected user (finding F30).
+        io.to(`student:${student.rollno}`).emit('studentNotification', {
           rollno: student.rollno,
           trip_id: tripId,
           vehicle_id: vehicleId,
@@ -435,7 +439,9 @@ const notifyStopArrival = async (connection, io, data) => {
     `, [tripId, routeId, vehicleId, stopId, stopName, student.rollno, title, message]);
 
     if (io) {
-      io.emit(`studentNotification_${student.rollno}`, {
+      // Only to this student's own room (joined by the server from a student session, if students
+      // ever sign in); never to every connected user (finding F30).
+      io.to(`student:${student.rollno}`).emit('studentNotification', {
         rollno: student.rollno,
         trip_id: tripId,
         vehicle_id: vehicleId,
@@ -626,7 +632,8 @@ router.post('/api/trip/start', async (req, res) => {
 
     // Broadcast trip start via socket.io
     if (io) {
-      io.emit('busTripStarted', {
+      // Only admins and this bus's drivers (finding F30).
+      io.to('admins').to(`bus:${targetVehicleId}`).emit('busTripStarted', {
         trip_id: tripId,
         vehicle_id: targetVehicleId,
         route_id: routeId,
@@ -680,7 +687,8 @@ router.post('/api/trip/end', async (req, res) => {
 
     // Broadcast trip completion
     if (io) {
-      io.emit('busTripCompleted', {
+      // Only admins and this bus's drivers (finding F30).
+      io.to('admins').to(`bus:${trip.vehicle_id}`).emit('busTripCompleted', {
         trip_id,
         vehicle_id: trip.vehicle_id,
         route_id: trip.route_id,
