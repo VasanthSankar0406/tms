@@ -1,6 +1,8 @@
 // Settings first: some modules read them when they are loaded (finding F7).
 require('./settings').loadSettings();
 const { requiredSettingsProblems } = require('./settings');
+// Failures in async route handlers get an answer instead of leaving the request hanging.
+require('./asyncErrors');
 const express = require('express');
 const cors = require('cors');
 const { createDatabase } = require('./dbPool');
