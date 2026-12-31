@@ -565,7 +565,7 @@ const DriverProfile = () => {
                     <input
                       ref={fileInputRef}
                       type="file"
-                      accept="image/*"
+                      accept="image/jpeg,image/png"
                       onChange={handlePhotoChange}
                       style={{ display: 'none' }}
                     />

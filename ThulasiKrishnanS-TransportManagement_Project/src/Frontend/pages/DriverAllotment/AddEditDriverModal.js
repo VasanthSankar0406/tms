@@ -558,7 +558,7 @@ const AddEditDriverModal = ({
                       id="driver-photo"
                       type="file"
                       name="photo"
-                      accept="image/*"
+                      accept="image/jpeg,image/png"
                       onChange={handleFileChange}
                       style={{ display: "none" }}
                     />

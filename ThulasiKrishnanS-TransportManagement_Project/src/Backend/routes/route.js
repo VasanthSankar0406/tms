@@ -1,12 +1,12 @@
 const express = require('express');
 const { endUserSessions, endDriverSessionsNotOnBus } = require('../authToken');
-const multer = require('multer');
 const crypto = require('crypto');
 const { withTransaction } = require('../dbPool');
 const { saveRecord } = require('../dbRecords');
 const router = express.Router();
 
-const upload = multer({ storage: multer.memoryStorage() });
+// Photo uploads: one JPEG or PNG of at most 5 MB, checked by content (uploads.js, finding F11).
+const { photoUpload, detectType } = require('../uploads');
 
 const normalizeStageName = (value) => String(value || '').normalize('NFKD').toLowerCase().replace(/[^a-z0-9]/g, '');
 const levenshteinDistance = (left, right) => {
@@ -370,7 +370,7 @@ router.post('/addFC', (req, res) => {
     });
 });
 
-router.post('/addDriver', upload.single('photo'), (req, res) => {
+router.post('/addDriver', photoUpload('photo'), (req, res) => {
     const { vehicleid, staffcode, staffname, doorno, streetname, city, pincode, state, mobileno, email, driver_type } = req.body;
     const photo = req.file ? req.file.buffer : null;
     const type = String(driver_type || 'permanent').toLowerCase();
@@ -722,7 +722,7 @@ router.get('/api/driver/:id', (req, res) => {
 });
 
 // Update driver profile endpoint
-router.put('/api/driver/:vehicleid', upload.single('photo'), (req, res) => {
+router.put('/api/driver/:vehicleid', photoUpload('photo'), (req, res) => {
     const { vehicleid } = req.params;
     const { staffname, doorno, streetname, city, pincode, state, mobileno, email } = req.body;
     const photo = req.file ? req.file.buffer : null;
@@ -997,7 +997,7 @@ router.delete('/deleteStage/:stageid', (req, res) => {
     });
 });
 
-router.put('/updateDriver/:staffcode', upload.single('photo'), (req, res) => {
+router.put('/updateDriver/:staffcode', photoUpload('photo'), (req, res) => {
     // No logging of the request: it holds the driver's address, phone and email (finding F15).
     const { staffcode } = req.params;
     const { staffname, vehicleid, routeid, doorno, streetname, city, state, pincode, mobileno, email, driver_type } = req.body;
@@ -1864,19 +1864,24 @@ router.get('/getdrivers', (req, res) => {
             });
         }
 
-        // Convert photo blob to base64 for each driver
+        // Convert photo blob to base64 for each driver, labelled with its real type (finding F11).
+        // A stored file that is not a JPEG or PNG is not sent back as an image.
+        const imageUrlOf = (bytes) => {
+            const type = detectType(bytes, ['image/jpeg', 'image/png']);
+            return type ? `data:${type};base64,${bytes.toString('base64')}` : null;
+        };
         results.forEach(driver => {
             if (driver.photo) {
                 try {
                     if (Buffer.isBuffer(driver.photo)) {
-                        driver.imageUrl = `data:image/jpeg;base64,${driver.photo.toString('base64')}`;
+                        driver.imageUrl = imageUrlOf(driver.photo);
                     } else if (driver.photo instanceof Uint8Array) {
-                        driver.imageUrl = `data:image/jpeg;base64,${Buffer.from(driver.photo).toString('base64')}`;
+                        driver.imageUrl = imageUrlOf(Buffer.from(driver.photo));
                     } else if (typeof driver.photo === 'object' && driver.photo !== null && driver.photo.data) {
                         if (Array.isArray(driver.photo.data)) {
-                            driver.imageUrl = `data:image/jpeg;base64,${Buffer.from(driver.photo.data).toString('base64')}`;
+                            driver.imageUrl = imageUrlOf(Buffer.from(driver.photo.data));
                         } else if (driver.photo.data instanceof Uint8Array) {
-                            driver.imageUrl = `data:image/jpeg;base64,${Buffer.from(driver.photo.data).toString('base64')}`;
+                            driver.imageUrl = imageUrlOf(Buffer.from(driver.photo.data));
                         } else {
                             driver.imageUrl = null;
                         }

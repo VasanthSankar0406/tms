@@ -253,7 +253,7 @@ const EditDriverProfile = () => {
             <label>
               <FaCamera /> Driver Photo
             </label>
-            <input type="file" accept="image/*" onChange={handlePhotoChange} />
+            <input type="file" accept="image/jpeg,image/png" onChange={handlePhotoChange} />
             {photoPreview && (
               <img src={photoPreview} alt="Driver Preview" className="photo-preview" />
             )}

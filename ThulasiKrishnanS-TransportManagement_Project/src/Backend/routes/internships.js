@@ -1,32 +1,17 @@
 const express = require('express');
-const multer = require('multer');
 const router = express.Router();
 const { saveRecord, updateRecord, deleteRecord } = require('../dbRecords');
 const store = require('../internshipStore');
 const { requireRole } = require('../authToken');
+const { singleUpload } = require('../uploads');
 
 const adminOnly = requireRole('admin');
 
 const MAX_LETTER_BYTES = 5 * 1024 * 1024; // 5 MB
 const ALLOWED_LETTER_TYPES = ['application/pdf', 'image/png', 'image/jpeg', 'image/webp'];
 
-const upload = multer({
-    storage: multer.memoryStorage(),
-    limits: { fileSize: MAX_LETTER_BYTES },
-    fileFilter: (req, file, cb) => {
-        if (ALLOWED_LETTER_TYPES.includes(file.mimetype)) return cb(null, true);
-        return cb(new Error('Letter must be a PDF or an image (PNG, JPG, WEBP).'));
-    }
-});
-
-// Wrap multer so upload errors come back as JSON 400s instead of HTML 500s
-const uploadLetter = (req, res, next) => {
-    upload.single('letter')(req, res, (error) => {
-        if (!error) return next();
-        const message = error.code === 'LIMIT_FILE_SIZE' ? 'Letter must be 5 MB or smaller.' : error.message;
-        return res.status(400).json({ success: false, message });
-    });
-};
+// One letter, checked by its content, not the type the browser claims (uploads.js, finding F11).
+const uploadLetter = singleUpload('letter', { label: 'Letter', types: ALLOWED_LETTER_TYPES, maxBytes: MAX_LETTER_BYTES });
 
 const connectionOf = (req) => req.app.locals.connection;
 const fail = (res, error) => {
