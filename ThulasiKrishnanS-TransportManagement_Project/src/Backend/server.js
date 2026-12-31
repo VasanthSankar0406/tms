@@ -20,17 +20,24 @@ const app = express();
 const server = http.createServer(app);
 const io = socketIo(server, {
     cors: {
-        origin: ['http://localhost:3000', 'http://localhost:3001', 'https://localhost:3000', 'https://localhost:3001', 'http://127.0.0.1:3000', 'http://127.0.0.1:3001', 'https://127.0.0.1:3000', 'https://127.0.0.1:3001', 'http://10.13.14.129:3000', 'http://10.13.14.129:5000', 'https://10.13.14.129:3000', 'https://10.13.14.129:5000', 'http://10.204.6.129:3000', 'http://10.204.6.129:5000', 'https://10.204.6.129:3000', 'https://10.204.6.129:5000'],
+        origin: require('./allowedOrigins').ALLOWED_ORIGINS,
         methods: ['GET', 'POST'],
         credentials: true
     }
 });
 
+// Security headers on every response, and changes only from the app's own sites (finding F37).
+const { securityHeaders, checkOrigin } = require('./securityHeaders');
+const { ALLOWED_ORIGINS } = require('./allowedOrigins');
+app.disable('x-powered-by');
+app.use(securityHeaders);
+
 // Configure CORS
 app.use(cors({
-    origin: ['http://localhost:3000', 'http://localhost:3001', 'https://localhost:3000', 'https://localhost:3001', 'http://127.0.0.1:3000', 'http://127.0.0.1:3001', 'https://127.0.0.1:3000', 'https://127.0.0.1:3001', 'http://10.13.14.129:3000', 'http://10.13.14.129:5000', 'https://10.13.14.129:3000', 'https://10.13.14.129:5000', 'http://10.204.6.129:3000', 'http://10.204.6.129:5000', 'https://10.204.6.129:3000', 'https://10.204.6.129:5000'],
+    origin: ALLOWED_ORIGINS,
     credentials: true
 }));
+app.use(checkOrigin);
 
 // Excel imports are sent as JSON rows, which can exceed Express's 100 KB default.
 app.use(express.json({ limit: '10mb' }));
@@ -39,6 +46,8 @@ app.use(express.json({ limit: '10mb' }));
 // privacy-notice routes (see PUBLIC_ROUTES in authToken.js).
 const { requireAuth, verifyToken, sessionIdFromCookie, onSessionsEnded } = require('./authToken');
 app.use(requireAuth);
+// Request limits per user (or per address without sign-in) on costly routes (finding F37).
+app.use(require('./rateLimit').rateLimit);
 // Every signed-in request must match a route allowed for the user's role (accessPolicy.js).
 const { enforceRolePolicy } = require('./accessPolicy');
 app.use(enforceRolePolicy);
@@ -349,7 +358,7 @@ app.get('/driver-app', (req, res) => {
             </div>
         </div>
 
-        <script src="https://cdn.socket.io/4.8.1/socket.io.min.js"></script>
+        <script src="/socket.io/socket.io.min.js"></script>
         <script>
             let socket;
             let watchId;
@@ -531,6 +540,13 @@ app.get('/driver-app', (req, res) => {
     </body>
     </html>
     `;
+    // Only this server's scripts: the Socket.IO client file and the page's own inline script (finding F37).
+    const hashes = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+        .map((m) => `'sha256-${require('crypto').createHash('sha256').update(m[1]).digest('base64')}'`);
+    res.setHeader('Content-Security-Policy', [
+        "default-src 'self'", `script-src 'self' ${hashes.join(' ')}`, "style-src 'self' 'unsafe-inline'",
+        "connect-src 'self'", "img-src 'self' data:", "frame-ancestors 'none'", "base-uri 'none'", "form-action 'none'"
+    ].join('; '));
     res.send(html);
 });
 

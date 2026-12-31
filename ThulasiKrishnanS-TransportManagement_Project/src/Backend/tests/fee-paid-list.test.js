@@ -15,6 +15,13 @@ const { app, server, io } = loadApp();
 afterAll(() => { io.close(); server.close(); });
 
 const adminToken = issueToken({ sub: 'admin@example.test', role: 'admin', name: 'admin@example.test' }).token;
+
+// Imports are limited to 10 a minute per user (rateLimit.js, finding F37). Each test here runs
+// as if a minute after the previous one, as real uploads would be.
+const realNow = Date.now.bind(Date);
+let minutesLater = 0;
+beforeEach(() => { minutesLater += 1; jest.spyOn(Date, 'now').mockImplementation(() => realNow() + minutesLater * 61 * 1000); });
+afterEach(() => jest.restoreAllMocks());
 const driverToken = issueToken({ sub: 'TEST-D01', role: 'driver', name: 'Test Driver One', vehicleId: 'TEST-BUS-01' }).token;
 
 const setup = () => feeDatabase(app, {
