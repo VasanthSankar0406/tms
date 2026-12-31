@@ -4,3 +4,15 @@ build
 .gitignore
 Dockerfile
 docker-compose.yml
+
+# Settings files hold passwords and keys: never send them into an image (finding F39).
+# The frontend build reads none of them (its only setting, REACT_APP_ENABLE_TRIP_SIMULATOR, is for development).
+**/.env
+**/.env.*
+
+# The frontend image does not need the backend, the audit notes, archives or logs.
+src/Backend
+security-audit
+**/*.zip
+**/*.log
+coverage

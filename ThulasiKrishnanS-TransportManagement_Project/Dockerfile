@@ -13,7 +13,9 @@ RUN npm install
 # Copy the rest of the app
 COPY . .
 
-# Build the optimized production app
+# Build the optimized production app, without source maps: served maps would publish the
+# full frontend source (finding F39)
+ENV GENERATE_SOURCEMAP=false
 RUN npm run build
 
 # Step 2: Serve the app using Nginx
