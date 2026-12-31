@@ -151,6 +151,7 @@ module.exports = {
     listInternships,
     internshipById,
     activeByRollno,
+    ensureLetterTable,
     saveLetter,
     getLetter,
     deleteLetterIfUnused

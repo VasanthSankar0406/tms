@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const { withTransaction } = require('../dbPool');
 const { saveRecord, updateRecord, deleteRecord } = require('../dbRecords');
 const store = require('../internshipStore');
 const { requireRole } = require('../authToken');
@@ -196,15 +197,19 @@ router.post('/api/internships', adminOnly, uploadLetter, async (req, res) => {
             return res.status(409).json({ success: false, message: `Overlapping entry: ${overlapMessage(conflicts)}.`, conflicts });
         }
 
-        const letter = req.file ? await store.saveLetter(connection, req.file) : {};
+        // F34: the letter and its entries are saved together or not at all. The letter table is
+        // made first, outside the transaction (MySQL commits an open transaction on CREATE TABLE).
+        if (req.file) await store.ensureLetterTable(connection);
         const now = new Date().toISOString();
         const groupId = rollnos.length > 1 ? `group-${Date.now()}` : null;
 
-        const created = [];
+        const created = await withTransaction(connection, async (tx) => {
+        const letter = req.file ? await store.saveLetter(tx, req.file) : {};
+        const saved = [];
         for (const rollno of rollnos) {
             const t = travellerMap.get(store.normRoll(rollno));
             const key = `intern-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-            const saved = await saveRecord(connection, store.RECORD_TYPE, key, {
+            saved.push(await saveRecord(tx, store.RECORD_TYPE, key, {
                 rollno: t.rollno,
                 traveller_id: t.id,
                 name: t.name,
@@ -215,9 +220,10 @@ router.post('/api/internships', adminOnly, uploadLetter, async (req, res) => {
                 group_id: groupId,
                 created_at: now,
                 updated_at: now
-            });
-            created.push(saved);
+            }));
         }
+        return saved;
+        });
 
         const decorated = await decorateAll(connection, created, store.todayString());
         res.json({
@@ -258,19 +264,21 @@ router.put('/api/internships/:id', adminOnly, uploadLetter, async (req, res) => 
             letter_mime: existing.letter_mime || null,
             letter_size: existing.letter_size || null
         };
-        if (req.file) {
-            letter = await store.saveLetter(connection, req.file);
-        } else if (body.remove_letter) {
-            letter = { letter_id: null, letter_name: null, letter_mime: null, letter_size: null };
-        }
-
+        if (req.file || oldLetterId) await store.ensureLetterTable(connection); // outside the transaction (F34)
         const { id, record_key, status, days, duty_label, ...stored } = existing;
-        const updated = { ...stored, ...fields, ...letter, updated_at: new Date().toISOString() };
-        await updateRecord(connection, store.RECORD_TYPE, existing.id, updated);
-
-        if (oldLetterId && Number(oldLetterId) !== Number(letter.letter_id)) {
-            await store.deleteLetterIfUnused(connection, oldLetterId);
-        }
+        let updated;
+        await withTransaction(connection, async (tx) => {
+            if (req.file) {
+                letter = await store.saveLetter(tx, req.file);
+            } else if (body.remove_letter) {
+                letter = { letter_id: null, letter_name: null, letter_mime: null, letter_size: null };
+            }
+            updated = { ...stored, ...fields, ...letter, updated_at: new Date().toISOString() };
+            await updateRecord(tx, store.RECORD_TYPE, existing.id, updated);
+            if (oldLetterId && Number(oldLetterId) !== Number(letter.letter_id)) {
+                await store.deleteLetterIfUnused(tx, oldLetterId);
+            }
+        });
 
         const [decorated] = await decorateAll(connection, [{ ...updated, id: existing.id, record_key }], store.todayString());
         res.json({ success: true, message: `${decorated.name}'s entry updated.`, entry: decorated });
