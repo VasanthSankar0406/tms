@@ -1,4 +1,5 @@
 const express = require('express');
+const { endUserSessions, endDriverSessionsNotOnBus } = require('../authToken');
 const multer = require('multer');
 const crypto = require('crypto');
 const { withTransaction } = require('../dbPool');
@@ -707,7 +708,7 @@ router.get('/api/driver/:id', (req, res) => {
                     }
                 } else {
                     // For any other case, set to null
-                    console.log('Unexpected photo type:', typeof driver.photo, driver.photo);
+                    console.log('Unexpected photo type:', typeof driver.photo); // never the photo itself (finding F15)
                     driver.photo = null;
                 }
             } catch (e) {
@@ -997,8 +998,7 @@ router.delete('/deleteStage/:stageid', (req, res) => {
 });
 
 router.put('/updateDriver/:staffcode', upload.single('photo'), (req, res) => {
-    console.log('Update Driver Params:', req.params);
-    console.log('Update Driver Body:', req.body);
+    // No logging of the request: it holds the driver's address, phone and email (finding F15).
     const { staffcode } = req.params;
     const { staffname, vehicleid, routeid, doorno, streetname, city, state, pincode, mobileno, email, driver_type } = req.body;
     const photo = req.file ? req.file.buffer : null;
@@ -1086,6 +1086,8 @@ router.put('/updateDriver/:staffcode', upload.single('photo'), (req, res) => {
             connection.query('UPDATE vehicle SET routeid = ? WHERE vehicleid = ?', [routeid, vehicleid], () => {});
         }
 
+        // Sessions made for the driver's old bus end (finding F41).
+        endDriverSessionsNotOnBus(staffcode, type === 'permanent' ? vehicleid : null);
         return res.json({ success: true, message: 'Driver updated successfully' });
     });
 });
@@ -1111,6 +1113,9 @@ router.delete('/deleteDriver/:staffcode', (req, res) => {
                 message: 'Driver not found'
             });
         }
+
+        // A deleted driver is signed out everywhere (finding F41).
+        endUserSessions('driver', staffcode);
 
         return res.json({
             success: true,

@@ -37,7 +37,7 @@ app.use(express.json({ limit: '10mb' }));
 
 // Every API route needs a live sign-in session, except login, health, GPS-device and
 // privacy-notice routes (see PUBLIC_ROUTES in authToken.js).
-const { requireAuth, verifyToken, sessionIdFromCookie } = require('./authToken');
+const { requireAuth, verifyToken, sessionIdFromCookie, onSessionsEnded } = require('./authToken');
 app.use(requireAuth);
 // Every signed-in request must match a route allowed for the user's role (accessPolicy.js).
 const { enforceRolePolicy } = require('./accessPolicy');
@@ -546,6 +546,15 @@ io.use((socket, next) => {
     if (user.mustChangePassword) return next(new Error('PASSWORD_CHANGE_REQUIRED'));
     socket.data.user = user;
     return next();
+});
+
+// A session ended on purpose (sign-out, password change, driver moved or deleted): its
+// live-update connections close at once (finding F41).
+onSessionsEnded((ids) => {
+    const ended = new Set(ids);
+    for (const socket of io.of('/').sockets.values()) {
+        if (ended.has(socket.data.user && socket.data.user.sid)) socket.disconnect(true);
+    }
 });
 
 io.on('connection', (socket) => {

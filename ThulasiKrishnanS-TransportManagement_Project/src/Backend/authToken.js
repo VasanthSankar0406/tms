@@ -66,16 +66,39 @@ function verifyToken(id) {
     return { ...entry.user, sid: id, expiresAt: new Date(Math.min(now + IDLE_MS, entry.created + MAX_MS)).toISOString() };
 }
 
-/** End one session. */
-function endSession(id) {
-    if (id) sessions.delete(id);
+// Told about sessions ended on purpose (server.js closes their live-update connections).
+const endedListeners = [];
+const onSessionsEnded = (fn) => endedListeners.push(fn);
+function ended(ids) {
+    if (ids.length) endedListeners.forEach((fn) => fn(ids));
 }
 
-/** End every session of one user (e.g. after their password is set or changed), except keepId. */
-function endUserSessions(role, sub, keepId = null) {
+/** End one session. */
+function endSession(id) {
+    if (id && sessions.delete(id)) ended([id]);
+}
+
+/** End the sessions of one user that match `which` (default: all of them). */
+function endSessionsWhere(role, sub, which = () => true) {
+    const ids = [];
     for (const [id, entry] of sessions) {
-        if (id !== keepId && entry.user.role === role && entry.user.sub === String(sub)) sessions.delete(id);
+        if (entry.user.role === role && entry.user.sub === String(sub) && which(entry.user, id)) {
+            sessions.delete(id);
+            ids.push(id);
+        }
     }
+    ended(ids);
+}
+
+/** End every session of one user (e.g. after their password is set or changed). */
+function endUserSessions(role, sub) {
+    endSessionsWhere(role, sub);
+}
+
+/** A driver moved to another bus (or none): sessions made for the old bus end (finding F41). */
+function endDriverSessionsNotOnBus(staffcode, vehicleId) {
+    const bus = vehicleId ? String(vehicleId) : null;
+    endSessionsWhere('driver', staffcode, (user) => user.vehicleId !== bus);
 }
 
 /** Read the session ID from a Cookie header. */
@@ -222,6 +245,8 @@ module.exports = {
     verifyToken,
     endSession,
     endUserSessions,
+    endDriverSessionsNotOnBus,
+    onSessionsEnded,
     sessionIdFromCookie,
     setSessionCookie,
     clearSessionCookie,
